@@ -43,16 +43,17 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: Soundmark v1.1.0
+          tag_name: v1.2.0
+          name: Soundmark v1.2.0
           body: |
-            Soundmark v1.1.0
+            Soundmark v1.2.0
 
-            - Automatic song/artist lookup via IGramAPI (add your key in Settings)
-            - No more saving generic "Instagram" as the song name
-            - Manually add songs with the + button
+            - Share a reel and Soundmark finds the song in it, then saves it automatically
+            - Audio-page shares still open the editable confirm screen
+            - Duplicate reel links are skipped
             - Clean & minimal Material 3 UI
 
+            Add your IGramAPI key in Settings before the first share.
             Install: download the APK below and allow "Install unknown apps" when prompted.
           files: app/build/outputs/apk/debug/app-debug.apk
           fail_on_unmatched_files: true

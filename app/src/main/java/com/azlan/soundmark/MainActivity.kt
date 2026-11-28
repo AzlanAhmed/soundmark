@@ -104,7 +104,7 @@ fun MainScreen() {
                     Column {
                         Text("Soundmark", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.1",
+                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.2",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -267,6 +267,7 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SongStore(context) }
 
+    val isReel = remember { LinkResolver.isReelUrl(sharedText) }
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
     var isResolving by remember { mutableStateOf(true) }
@@ -274,9 +275,30 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
 
     LaunchedEffect(sharedText) {
         val info = LinkResolver.resolve(sharedText, store.apiKey)
+        keyConfigured = store.apiKey.isNotBlank()
+
+        // Reel shares are saved straight away when the song is identified.
+        if (isReel && info.isValid) {
+            val link = extractUrl(sharedText)
+            if (link.isNotBlank() && store.load().any { it.link == link }) {
+                Toast.makeText(context, "Already in your list", Toast.LENGTH_SHORT).show()
+            } else {
+                store.add(
+                    Song(
+                        title = info.title.trim(),
+                        artist = info.artist.trim(),
+                        link = link,
+                        date = nowString()
+                    )
+                )
+                Toast.makeText(context, "Saved: ${info.title.trim()}", Toast.LENGTH_SHORT).show()
+            }
+            onDone()
+            return@LaunchedEffect
+        }
+
         title = info.title
         artist = info.artist
-        keyConfigured = store.apiKey.isNotBlank()
         isResolving = false
     }
 
@@ -292,7 +314,10 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp)
         ) {
             Text(
-                "Check the details and save. You can search for it in SimpMusic later.",
+                if (isReel)
+                    "Reel detected — the song will be saved automatically if we can identify it."
+                else
+                    "Check the details and save. You can search for it in SimpMusic later.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -302,7 +327,10 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Looking up the song…", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (isReel) "Finding the song in this reel…" else "Looking up the song…",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
                 Spacer(Modifier.height(20.dp))
             }

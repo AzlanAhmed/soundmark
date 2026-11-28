@@ -45,10 +45,19 @@ object LinkResolver {
         .followRedirects(true)
         .build()
 
+    /** True for reel/post video shares, but not for direct audio-page links. */
+    fun isReelUrl(text: String): Boolean {
+        val url = extractFirstUrl(text)?.lowercase() ?: return false
+        if (url.contains("/reels/audio/")) return false
+        return Regex("(?:^|/)(?:reel|reels|p|tv|stories)/", RegexOption.IGNORE_CASE)
+            .containsMatchIn(url)
+    }
+
     /**
      * Resolution order:
      *  1) IGramAPI (needs a key entered in the app's Settings) — reliable.
-     *  2) Parse the shared text itself — only accepted if it looks like a real song.
+     *     The audio endpoint also accepts reel URLs and resolves the track used in them.
+     *  2) Parse the shared text itself — only for non-reel shares.
      *  3) Otherwise return blanks so the user types the name manually.
      */
     suspend fun resolve(sharedText: String, apiKey: String): SongInfo = withContext(Dispatchers.IO) {
@@ -58,6 +67,9 @@ object LinkResolver {
             val fromApi = resolveViaApi(url, apiKey)
             if (fromApi.isValid) return@withContext fromApi
         }
+
+        // Reel captions are unreliable for song names — never guess from them.
+        if (url != null && isReelUrl(url)) return@withContext SongInfo("", "")
 
         val fromText = parseFromSharedText(sharedText)
         if (fromText.isValid) return@withContext fromText

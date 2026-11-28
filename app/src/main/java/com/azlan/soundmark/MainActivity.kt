@@ -104,7 +104,7 @@ fun MainScreen() {
                     Column {
                         Text("Soundmark", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.3",
+                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.4",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

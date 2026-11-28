@@ -97,46 +97,59 @@ object LinkResolver {
 
     private fun lookup(url: String, apiKey: String, reel: Boolean): SongInfo {
         val cleanUrl = url.substringBefore("?")
+        val originalAudio = "This reel uses original audio, not a named song. Type the name below."
 
         return try {
             // Free call: turns share links / short links into a canonical Instagram URL.
+            // A 404 here is harmless — we still try the original link.
             val canonical = try {
                 resolveCanonical(cleanUrl, apiKey)
             } catch (e: ApiException) {
-                return SongInfo("", "", explain(e))
+                if (isFatal(e)) return SongInfo("", "", explain(e))
+                null
             }
 
             val target = canonical ?: cleanUrl
 
+            // A 404/422 from the audio endpoint does not mean the reel is unavailable.
+            // Keep going and try the media endpoint below.
+            var audioFailure: ApiException? = null
             val audio = try {
                 audioLookup(target, apiKey)
             } catch (e: ApiException) {
-                return SongInfo("", "", explain(e))
+                if (isFatal(e)) return SongInfo("", "", explain(e))
+                audioFailure = e
+                SongInfo("", "")
             }
             if (audio.isValid) return audio
-
-            if (audio.title.isNotBlank() && !audio.isValid) {
-                return SongInfo("", "", "This reel uses original audio, not a named song. Type the name below.")
-            }
+            if (audio.title.isNotBlank() && !audio.isValid) return SongInfo("", "", originalAudio)
 
             if (reel) {
                 val media = try {
                     mediaLookup(target, apiKey)
                 } catch (e: ApiException) {
+                    if (isFatal(e)) return SongInfo("", "", explain(e))
                     return SongInfo("", "", explain(e))
                 }
                 if (media.isValid) return media
+                if (media.title.isNotBlank() && !media.isValid) return SongInfo("", "", originalAudio)
 
-                if (media.title.isNotBlank() && !media.isValid) {
-                    return SongInfo("", "", "This reel uses original audio, not a named song. Type the name below.")
-                }
+                return SongInfo(
+                    "",
+                    "",
+                    "IGramAPI couldn't read this reel. It may be private, deleted, or restricted. Type the name below."
+                )
             }
 
+            if (audioFailure != null) return SongInfo("", "", explain(audioFailure))
             SongInfo("", "", "Couldn't identify the song. Type the name below.")
         } catch (e: Exception) {
             SongInfo("", "", "No internet connection or the request timed out.")
         }
     }
+
+    /** Auth, quota and rate-limit errors can't be fixed by trying another endpoint. */
+    private fun isFatal(e: ApiException): Boolean = e.status in setOf(401, 402, 403, 429)
 
     private fun resolveCanonical(url: String, apiKey: String): String? {
         val encoded = URLEncoder.encode(url, "UTF-8")
@@ -196,7 +209,7 @@ object LinkResolver {
         401 -> "API key wasn't accepted. Open Settings and check it."
         402 -> "No IGramAPI credits left for this month."
         429 -> "Too many requests. Try again in a minute."
-        404 -> "That reel isn't available publicly."
+        404 -> "IGramAPI couldn't find that reel. It may be private, deleted, or restricted."
         422 -> "That link couldn't be read. Copy the reel link again."
         in 500..599 -> "The lookup service is temporarily unavailable. Try again."
         else -> "Lookup failed (HTTP ${e.status}). ${e.message}".trim()

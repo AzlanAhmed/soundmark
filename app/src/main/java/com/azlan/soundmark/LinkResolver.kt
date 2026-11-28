@@ -8,7 +8,12 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-data class SongInfo(val title: String, val artist: String) {
+data class SongInfo(
+    val title: String,
+    val artist: String,
+    /** Short explanation shown in the form when detection fails. */
+    val detail: String = ""
+) {
     /** Reject generic page labels such as "Instagram" or "Audio on Instagram". */
     val isValid: Boolean
         get() {
@@ -45,6 +50,8 @@ object LinkResolver {
         .followRedirects(true)
         .build()
 
+    private class ApiException(val status: Int, message: String) : Exception(message)
+
     /** True for reel/post video shares, but not for direct audio-page links. */
     fun isReelUrl(text: String): Boolean {
         val url = extractFirstUrl(text)?.lowercase() ?: return false
@@ -55,21 +62,32 @@ object LinkResolver {
 
     /**
      * Resolution order:
-     *  1) IGramAPI (needs a key entered in the app's Settings) — reliable.
-     *     The audio endpoint also accepts reel URLs and resolves the track used in them.
-     *  2) Parse the shared text itself — only for non-reel shares.
-     *  3) Otherwise return blanks so the user types the name manually.
+     *  1) Canonicalise the shared link with IGramAPI's free /v1/resolve endpoint.
+     *  2) Look up the track with /v1/audio?url= (works for reel URLs too).
+     *  3) If that finds nothing for a reel, try /v1/media?url= and read its audio object.
+     *  4) Otherwise return blanks plus a readable explanation for the user.
      */
     suspend fun resolve(sharedText: String, apiKey: String): SongInfo = withContext(Dispatchers.IO) {
         val url = extractFirstUrl(sharedText)
 
-        if (apiKey.isNotBlank() && url != null) {
-            val fromApi = resolveViaApi(url, apiKey)
-            if (fromApi.isValid) return@withContext fromApi
+        if (apiKey.isBlank()) {
+            return@withContext SongInfo("", "", "Add your IGramAPI key in Settings to identify songs automatically.")
+        }
+        if (url == null) {
+            return@withContext SongInfo("", "", "No Instagram link found in what you shared.")
         }
 
-        // Reel captions are unreliable for song names — never guess from them.
-        if (url != null && isReelUrl(url)) return@withContext SongInfo("", "")
+        val reel = isReelUrl(url)
+        val result = lookup(url, apiKey, reel)
+        if (result.isValid) return@withContext result
+
+        if (result.detail.isNotBlank()) {
+            return@withContext SongInfo("", "", result.detail)
+        }
+
+        if (reel) {
+            return@withContext SongInfo("", "", "This reel has no identifiable song name. Type it below.")
+        }
 
         val fromText = parseFromSharedText(sharedText)
         if (fromText.isValid) return@withContext fromText
@@ -77,31 +95,116 @@ object LinkResolver {
         SongInfo("", "")
     }
 
-    private fun resolveViaApi(url: String, apiKey: String): SongInfo {
+    private fun lookup(url: String, apiKey: String, reel: Boolean): SongInfo {
+        val cleanUrl = url.substringBefore("?")
+
         return try {
-            val encoded = URLEncoder.encode(url, "UTF-8")
-            val request = Request.Builder()
-                .url("https://api.igramapi.com/v1/audio?url=$encoded")
-                .header("Authorization", "Bearer ${apiKey.trim()}")
-                .header("Accept", "application/json")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return SongInfo("", "")
-                val body = response.body?.string() ?: return SongInfo("", "")
-                val json = JSONObject(body)
-
-                val title = json.optString("title", "")
-                val artistObj = json.optJSONObject("artist")
-                val artist = artistObj?.optString("full_name", "").orEmpty()
-                    .ifBlank { artistObj?.optString("username", "").orEmpty() }
-                    .ifBlank { json.optString("artist", "") }
-
-                SongInfo(singleLine(title), singleLine(artist))
+            // Free call: turns share links / short links into a canonical Instagram URL.
+            val canonical = try {
+                resolveCanonical(cleanUrl, apiKey)
+            } catch (e: ApiException) {
+                return SongInfo("", "", explain(e))
             }
+
+            val target = canonical ?: cleanUrl
+
+            val audio = try {
+                audioLookup(target, apiKey)
+            } catch (e: ApiException) {
+                return SongInfo("", "", explain(e))
+            }
+            if (audio.isValid) return audio
+
+            if (audio.title.isNotBlank() && !audio.isValid) {
+                return SongInfo("", "", "This reel uses original audio, not a named song. Type the name below.")
+            }
+
+            if (reel) {
+                val media = try {
+                    mediaLookup(target, apiKey)
+                } catch (e: ApiException) {
+                    return SongInfo("", "", explain(e))
+                }
+                if (media.isValid) return media
+
+                if (media.title.isNotBlank() && !media.isValid) {
+                    return SongInfo("", "", "This reel uses original audio, not a named song. Type the name below.")
+                }
+            }
+
+            SongInfo("", "", "Couldn't identify the song. Type the name below.")
         } catch (e: Exception) {
-            SongInfo("", "")
+            SongInfo("", "", "No internet connection or the request timed out.")
         }
+    }
+
+    private fun resolveCanonical(url: String, apiKey: String): String? {
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        val json = getJson("https://api.igramapi.com/v1/resolve?url=$encoded&follow_redirects=true", apiKey)
+        return json.stringOrBlank("canonical_url")
+            .ifBlank { json.stringOrBlank("resolved_url") }
+            .ifBlank { null }
+    }
+
+    private fun audioLookup(url: String, apiKey: String): SongInfo {
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        val json = getJson("https://api.igramapi.com/v1/audio?url=$encoded", apiKey)
+
+        val title = json.stringOrBlank("title")
+        val artistObj = json.optJSONObject("artist")
+        val artist = artistObj?.stringOrBlank("full_name")
+            .orEmpty()
+            .ifBlank { artistObj?.stringOrBlank("username").orEmpty() }
+            .ifBlank { json.stringOrBlank("artist") }
+
+        return SongInfo(singleLine(title), singleLine(artist))
+    }
+
+    private fun mediaLookup(url: String, apiKey: String): SongInfo {
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        val json = getJson("https://api.igramapi.com/v1/media?url=$encoded", apiKey)
+        val audio = json.optJSONObject("audio") ?: return SongInfo("", "")
+
+        return SongInfo(
+            singleLine(audio.stringOrBlank("title")),
+            singleLine(audio.stringOrBlank("artist"))
+        )
+    }
+
+    private fun getJson(url: String, apiKey: String): JSONObject {
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${apiKey.trim()}")
+            .header("Accept", "application/json")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val message = try {
+                    JSONObject(body).optJSONObject("error")?.stringOrBlank("message").orEmpty()
+                } catch (e: Exception) {
+                    ""
+                }
+                throw ApiException(response.code, message)
+            }
+            return JSONObject(body)
+        }
+    }
+
+    private fun explain(e: ApiException): String = when (e.status) {
+        401 -> "API key wasn't accepted. Open Settings and check it."
+        402 -> "No IGramAPI credits left for this month."
+        429 -> "Too many requests. Try again in a minute."
+        404 -> "That reel isn't available publicly."
+        422 -> "That link couldn't be read. Copy the reel link again."
+        in 500..599 -> "The lookup service is temporarily unavailable. Try again."
+        else -> "Lookup failed (HTTP ${e.status}). ${e.message}".trim()
+    }
+
+    private fun JSONObject.stringOrBlank(key: String): String {
+        if (isNull(key)) return ""
+        return optString(key, "").takeIf { it != "null" } ?: ""
     }
 
     private fun parseFromSharedText(text: String): SongInfo {

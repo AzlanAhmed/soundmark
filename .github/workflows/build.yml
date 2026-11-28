@@ -43,15 +43,15 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: Soundmark v1.2.0
+          tag_name: v1.3.0
+          name: Soundmark v1.3.0
           body: |
-            Soundmark v1.2.0
+            Soundmark v1.3.0
 
-            - Share a reel and Soundmark finds the song in it, then saves it automatically
-            - Audio-page shares still open the editable confirm screen
+            - More reliable reel song detection (canonical link + audio and media lookups)
+            - Clearer messages when a key is invalid, credits run out, or a reel has only original audio
+            - Reel shares still save automatically; audio pages keep the confirm screen
             - Duplicate reel links are skipped
-            - Clean & minimal Material 3 UI
 
             Add your IGramAPI key in Settings before the first share.
             Install: download the APK below and allow "Install unknown apps" when prompted.

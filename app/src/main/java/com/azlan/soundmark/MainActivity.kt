@@ -104,7 +104,7 @@ fun MainScreen() {
                     Column {
                         Text("Soundmark", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.2",
+                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.3",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -270,12 +270,14 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     val isReel = remember { LinkResolver.isReelUrl(sharedText) }
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
+    var detail by remember { mutableStateOf("") }
     var isResolving by remember { mutableStateOf(true) }
     var keyConfigured by remember { mutableStateOf(store.apiKey.isNotBlank()) }
 
     LaunchedEffect(sharedText) {
         val info = LinkResolver.resolve(sharedText, store.apiKey)
         keyConfigured = store.apiKey.isNotBlank()
+        detail = info.detail
 
         // Reel shares are saved straight away when the song is identified.
         if (isReel && info.isValid) {
@@ -354,10 +356,12 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
             if (!isResolving && title.isBlank()) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (keyConfigured)
-                        "Couldn't identify it automatically. Type the song name above."
-                    else
-                        "Add your IGramAPI key in Settings for automatic detection, or type the name above.",
+                    detail.ifBlank {
+                        if (keyConfigured)
+                            "Couldn't identify it automatically. Type the song name above."
+                        else
+                            "Add your IGramAPI key in Settings for automatic detection, or type the name above."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )

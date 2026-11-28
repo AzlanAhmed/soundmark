@@ -30,7 +30,11 @@ jobs:
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ ! -d "$SDK/platforms/android-35" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0"
+            if command -v sdkmanager >/dev/null 2>&1; then
+              yes | sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+            else
+              yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0"
+            fi
           fi
 
       - name: Build debug APK

@@ -46,7 +46,7 @@ object LinkResolver {
         // Strip URLs and common Instagram boilerplate
         val clean = text
             .replace(Regex("https?://[^\\s<>\"']+", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("(?i)check out|instagram|watch the latest|reels?|audio", ""), " ")
+            .replace(Regex("(?i)check out|instagram|watch the latest|reels?|audio"), " ")
             .trim()
             .trim('"', '\'', '-', ' ', '\n')
 

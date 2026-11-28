@@ -20,6 +20,10 @@ class SongStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("soundmark_prefs", Context.MODE_PRIVATE)
 
+    var apiKey: String
+        get() = prefs.getString(KEY_API_KEY, "") ?: ""
+        set(value) { prefs.edit().putString(KEY_API_KEY, value.trim()).apply() }
+
     fun load(): List<Song> {
         val raw = prefs.getString(KEY_SONGS, null) ?: return emptyList()
         return try {
@@ -69,5 +73,6 @@ class SongStore(context: Context) {
 
     private companion object {
         const val KEY_SONGS = "songs"
+        const val KEY_API_KEY = "igram_api_key"
     }
 }

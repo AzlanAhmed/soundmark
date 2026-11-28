@@ -4,137 +4,119 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-data class SongInfo(val title: String, val artist: String)
+data class SongInfo(val title: String, val artist: String) {
+    /** Reject generic page labels such as "Instagram" or "Audio on Instagram". */
+    val isValid: Boolean
+        get() {
+            val t = title.trim()
+            if (t.isBlank()) return false
+            return t.lowercase() !in GENERIC_TITLES
+        }
+
+    companion object {
+        private val GENERIC_TITLES = setOf(
+            "instagram",
+            "audio",
+            "audio on instagram",
+            "instagram reels",
+            "reels",
+            "reel",
+            "original audio",
+            "original sound",
+            "sound",
+            "music",
+            "check out",
+            "video",
+            "post",
+            "discover the most recent and top videos on instagram"
+        )
+    }
+}
 
 object LinkResolver {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     /**
-     * Best-effort, no-API resolution.
-     * 1) Try to read title/artist directly from the shared text.
-     * 2) Otherwise fetch the page and read its OpenGraph / <title> metadata.
-     * 3) If nothing works, return blanks so the user can type them in.
+     * Resolution order:
+     *  1) IGramAPI (needs a key entered in the app's Settings) — reliable.
+     *  2) Parse the shared text itself — only accepted if it looks like a real song.
+     *  3) Otherwise return blanks so the user types the name manually.
      */
-    suspend fun resolve(sharedText: String): SongInfo = withContext(Dispatchers.IO) {
-        val fromText = parseFromSharedText(sharedText)
-        if (fromText != null && fromText.hasAny()) return@withContext fromText
-
+    suspend fun resolve(sharedText: String, apiKey: String): SongInfo = withContext(Dispatchers.IO) {
         val url = extractFirstUrl(sharedText)
-        if (url != null) {
-            val fromPage = resolveFromPage(url)
-            if (fromPage != null && fromPage.hasAny()) return@withContext fromPage
+
+        if (apiKey.isNotBlank() && url != null) {
+            val fromApi = resolveViaApi(url, apiKey)
+            if (fromApi.isValid) return@withContext fromApi
         }
+
+        val fromText = parseFromSharedText(sharedText)
+        if (fromText.isValid) return@withContext fromText
 
         SongInfo("", "")
     }
 
-    private fun SongInfo.hasAny() = title.isNotBlank() || artist.isNotBlank()
+    private fun resolveViaApi(url: String, apiKey: String): SongInfo {
+        return try {
+            val encoded = URLEncoder.encode(url, "UTF-8")
+            val request = Request.Builder()
+                .url("https://api.igramapi.com/v1/audio?url=$encoded")
+                .header("Authorization", "Bearer ${apiKey.trim()}")
+                .header("Accept", "application/json")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return SongInfo("", "")
+                val body = response.body?.string() ?: return SongInfo("", "")
+                val json = JSONObject(body)
+
+                val title = json.optString("title", "")
+                val artistObj = json.optJSONObject("artist")
+                val artist = artistObj?.optString("full_name", "").orEmpty()
+                    .ifBlank { artistObj?.optString("username", "").orEmpty() }
+                    .ifBlank { json.optString("artist", "") }
+
+                SongInfo(singleLine(title), singleLine(artist))
+            }
+        } catch (e: Exception) {
+            SongInfo("", "")
+        }
+    }
+
+    private fun parseFromSharedText(text: String): SongInfo {
+        val clean = text
+            .replace(Regex("https?://[^\\s<>\"']+", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("(?i)check out|instagram|watch the latest|reels?|audio|share"), " ")
+            .trim()
+            .trim('"', '\'', '-', ' ', '\n')
+
+        if (clean.isBlank()) return SongInfo("", "")
+
+        val dash = Regex("\\s+[-–—]\\s+").split(clean)
+        if (dash.size >= 2 && dash[0].length <= 80) {
+            return SongInfo(singleLine(dash[0]), singleLine(dash.drop(1).joinToString(" - ")))
+        }
+        val by = Regex("(?i)\\s+by\\s+").split(clean)
+        if (by.size >= 2 && by[0].length <= 80) {
+            return SongInfo(singleLine(by[0]), singleLine(by.drop(1).joinToString(" by ")))
+        }
+        return SongInfo("", "")
+    }
 
     private fun extractFirstUrl(text: String): String? {
         val regex = Regex("https?://[^\\s<>\"']+", RegexOption.IGNORE_CASE)
         return regex.find(text)?.value?.trimEnd('.', ',', ')', ']')
     }
 
-    private fun parseFromSharedText(text: String): SongInfo? {
-        // Strip URLs and common Instagram boilerplate
-        val clean = text
-            .replace(Regex("https?://[^\\s<>\"']+", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("(?i)check out|instagram|watch the latest|reels?|audio"), " ")
-            .trim()
-            .trim('"', '\'', '-', ' ', '\n')
-
-        if (clean.isBlank()) return null
-
-        // Patterns: "Song – Artist", "Song - Artist", "Song by Artist", "Artist - Song"
-        val dash = Regex("\\s+[-–—]\\s+").split(clean)
-        if (dash.size >= 2) {
-            return SongInfo(dash[0].trim(), dash.drop(1).joinToString(" - ").trim())
-        }
-        val by = Regex("(?i)\\s+by\\s+").split(clean)
-        if (by.size >= 2) {
-            return SongInfo(by[0].trim(), by.drop(1).joinToString(" by ").trim())
-        }
-        return null
-    }
-
-    private fun resolveFromPage(url: String): SongInfo? {
-        return try {
-            val request = Request.Builder()
-                .url(url)
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
-                )
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val html = response.body?.string() ?: return null
-                val rawTitle = extractMetaContent(html, "og:title")
-                    ?: extractMetaContent(html, "twitter:title")
-                    ?: extractHtmlTitle(html)
-                    ?: return null
-                return cleanPageTitle(rawTitle)
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun extractMetaContent(html: String, property: String): String? {
-        val patterns = listOf(
-            Regex("<meta[^>]+property=[\"']$property[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE),
-            Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']$property[\"']", RegexOption.IGNORE_CASE),
-            Regex("<meta[^>]+name=[\"']$property[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-        )
-        for (p in patterns) {
-            p.find(html)?.let { return decodeEntities(it.groupValues[1]) }
-        }
-        return null
-    }
-
-    private fun extractHtmlTitle(html: String): String? {
-        val regex = Regex("<title[^>]*>([^<]+)</title>", RegexOption.IGNORE_CASE)
-        return regex.find(html)?.let { decodeEntities(it.groupValues[1]) }
-    }
-
-    private fun cleanPageTitle(raw: String): SongInfo {
-        var s = raw
-            .replace(Regex("(?i)\\s*•\\s*Instagram.*$"), "")
-            .replace(Regex("(?i)\\s*on Instagram.*$"), "")
-            .replace(Regex("(?i)\\s*\\|\\s*Instagram.*$"), "")
-            .replace(Regex("(?i)^sound\\s*[:=-]\\s*"), "")
-            .trim()
-            .trim('"', '\'')
-
-        // Instagram often: "Song Name - Artist"
-        val dash = Regex("\\s+[-–—]\\s+").split(s)
-        if (dash.size >= 2 && dash[0].length <= 80) {
-            return SongInfo(dash[0].trim(), dash.drop(1).joinToString(" - ").trim())
-        }
-        val by = Regex("(?i)\\s+by\\s+").split(s)
-        if (by.size >= 2) {
-            return SongInfo(by[0].trim(), by.drop(1).joinToString(" by ").trim())
-        }
-        return SongInfo(s, "")
-    }
-
-    private fun decodeEntities(value: String): String {
-        return value
-            .replace("&amp;", "&")
-            .replace("&#39;", "'")
-            .replace("&quot;", "\"")
-            .replace("&#39", "'")
-            .replace("&apos;", "'")
-            .replace("&nbsp;", " ")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .trim()
-    }
+    private fun singleLine(value: String): String =
+        value.trim().replace(Regex("\\s+"), " ")
 }

@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,14 +51,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,10 +73,7 @@ class MainActivity : ComponentActivity() {
             SoundmarkTheme {
                 val share = pendingShare
                 if (share != null) {
-                    ShareScreen(
-                        sharedText = share,
-                        onDone = { pendingShare = null }
-                    )
+                    ShareScreen(sharedText = share, onDone = { pendingShare = null })
                 } else {
                     MainScreen()
                 }
@@ -97,6 +95,7 @@ fun MainScreen() {
     val store = remember { SongStore(context) }
     var songs by remember { mutableStateOf(store.load()) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -105,10 +104,15 @@ fun MainScreen() {
                     Column {
                         Text("Soundmark", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved",
+                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.1",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -128,9 +132,7 @@ fun MainScreen() {
     ) { padding ->
         if (songs.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
+                modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -159,9 +161,7 @@ fun MainScreen() {
             }
         } else {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
+                modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -187,16 +187,21 @@ fun MainScreen() {
         AddSongDialog(
             onDismiss = { showAddDialog = false },
             onSave = { title, artist ->
-                store.add(
-                    Song(
-                        title = title,
-                        artist = artist,
-                        link = "",
-                        date = nowString()
-                    )
-                )
+                store.add(Song(title = title, artist = artist, link = "", date = nowString()))
                 songs = store.load()
                 showAddDialog = false
+            }
+        )
+    }
+
+    if (showSettings) {
+        SettingsDialog(
+            currentKey = store.apiKey,
+            onDismiss = { showSettings = false },
+            onSave = { key ->
+                store.apiKey = key
+                Toast.makeText(context, "API key saved on this device", Toast.LENGTH_SHORT).show()
+                showSettings = false
             }
         )
     }
@@ -212,9 +217,7 @@ fun SongCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -263,16 +266,17 @@ fun SongCard(
 fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SongStore(context) }
-    val scope = rememberCoroutineScope()
 
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
     var isResolving by remember { mutableStateOf(true) }
+    var keyConfigured by remember { mutableStateOf(store.apiKey.isNotBlank()) }
 
     LaunchedEffect(sharedText) {
-        val info = LinkResolver.resolve(sharedText)
+        val info = LinkResolver.resolve(sharedText, store.apiKey)
         title = info.title
         artist = info.artist
+        keyConfigured = store.apiKey.isNotBlank()
         isResolving = false
     }
 
@@ -280,17 +284,12 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Song caught", fontWeight = FontWeight.SemiBold) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         }
     ) { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(20.dp)
+            modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp)
         ) {
             Text(
                 "Check the details and save. You can search for it in SimpMusic later.",
@@ -302,8 +301,8 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
             if (isResolving) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Reading the link…", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Looking up the song…", style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(Modifier.height(20.dp))
             }
@@ -323,6 +322,19 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
+
+            if (!isResolving && title.isBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (keyConfigured)
+                        "Couldn't identify it automatically. Type the song name above."
+                    else
+                        "Add your IGramAPI key in Settings for automatic detection, or type the name above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             Spacer(Modifier.height(24.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -360,7 +372,7 @@ fun AddSongDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
 
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add a song") },
         text = {
@@ -382,14 +394,42 @@ fun AddSongDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
                 )
             }
         },
-        confirmButton = {
-            TextButton(onClick = { onSave(title.trim(), artist.trim()) }) {
-                Text("Save")
+        confirmButton = { TextButton(onClick = { onSave(title.trim(), artist.trim()) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun SettingsDialog(
+    currentKey: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var key by remember { mutableStateOf(currentKey) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Settings") },
+        text = {
+            Column {
+                Text(
+                    "Paste your IGramAPI key to look up songs automatically when you share an Instagram audio link. The key stays on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    label = { Text("IGramAPI key") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation()
+                )
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        confirmButton = { TextButton(onClick = { onSave(key) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 

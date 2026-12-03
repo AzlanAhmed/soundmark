@@ -17,6 +17,16 @@ No accounts, no tracking.
 
 GitHub Actions builds the APK automatically on every push to `main`. The finished APK is attached to the latest GitHub Release as `app-debug.apk`.
 
+### Signing and updates
+
+Android only installs an update if it is signed with the same key as the installed app. Earlier releases were signed with a random per-build debug key, which caused `App not installed as package conflicts with an existing package`.
+
+From v1.6.0 onward, `keystore/soundmark.jks` is used for both debug and release builds. The keystore is committed so cloud builds are reproducible. It is a personal, non-Play-Store app; if you ever publish it more widely, move the keystore and its passwords into GitHub Actions secrets instead.
+
+Because of the old random signatures, **v1.6.0 needs a one-time uninstall/reinstall**. Updates after that install normally.
+
+To build locally (needs Android SDK 35 + JDK 17):
+
 To build locally (needs Android SDK 35 + JDK 17):
 
 ```

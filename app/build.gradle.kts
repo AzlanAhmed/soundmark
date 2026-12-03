@@ -11,12 +11,26 @@ android {
         applicationId = "com.azlan.soundmark"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
+    }
+
+    // Fixed signing key so every cloud build can install over the previous one.
+    signingConfigs {
+        create("soundmark") {
+            storeFile = rootProject.file("keystore/soundmark.jks")
+            storePassword = "soundmark"
+            keyAlias = "soundmark"
+            keyPassword = "soundmark"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("soundmark")
+        }
         release {
+            signingConfig = signingConfigs.getByName("soundmark")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

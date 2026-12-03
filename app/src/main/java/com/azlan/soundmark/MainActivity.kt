@@ -149,7 +149,7 @@ fun MainScreen() {
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.7",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.8",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -219,6 +219,7 @@ fun MainScreen() {
 
         AddSongDialog(
             playlists = playlists,
+            songs = songs,
             initialPlaylistId = initialPlaylistId,
             onDismiss = { showAddDialog = false },
             onSave = { title, artist, playlistIds ->
@@ -534,6 +535,7 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SongStore(context) }
     val playlists = remember { store.loadPlaylists() }
+    val existingSongs = remember { store.load() }
 
     val isReel = remember { LinkResolver.isReelUrl(sharedText) }
     var title by remember { mutableStateOf("") }
@@ -543,6 +545,23 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     var keyConfigured by remember { mutableStateOf(store.apiKey.isNotBlank()) }
     var selectedPlaylistIds by remember {
         mutableStateOf(setOf(playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID))
+    }
+
+    val alreadyIn = existingSongs
+        .filter { it.matchesEntry(title, artist) }
+        .flatMap { it.playlistIds }
+        .toSet()
+    val selectableIds = playlists.map { it.id }.filterNot { it in alreadyIn }
+
+    // Sudden changes to the draft (e.g. auto-detected title) can make the
+    // selected playlist one that already has the song. Move to a free one.
+    LaunchedEffect(alreadyIn) {
+        val pruned = selectedPlaylistIds - alreadyIn
+        selectedPlaylistIds = when {
+            pruned.isNotEmpty() -> pruned
+            selectableIds.isNotEmpty() -> setOf(selectableIds.first())
+            else -> emptySet()
+        }
     }
 
     LaunchedEffect(sharedText) {
@@ -603,6 +622,7 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
             PlaylistMultiSelect(
                 playlists = playlists,
                 selectedIds = selectedPlaylistIds,
+                alreadyIn = alreadyIn,
                 onToggle = { id ->
                     selectedPlaylistIds = if (id in selectedPlaylistIds) {
                         if (selectedPlaylistIds.size <= 1) selectedPlaylistIds
@@ -636,9 +656,17 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                             Toast.makeText(context, "Enter a song name first", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        val playlistIds = selectedPlaylistIds.toList()
+                        val targetIds = selectedPlaylistIds.filterNot { it in alreadyIn }
+                        if (targetIds.isEmpty()) {
+                            Toast.makeText(
+                                context,
+                                "This song is already saved in all of those playlists",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@Button
+                        }
                         val playlistNames = playlists
-                            .filter { it.id in selectedPlaylistIds }
+                            .filter { it.id in targetIds }
                             .joinToString(", ") { it.name }
                         store.add(
                             Song(
@@ -646,7 +674,7 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                                 artist = artist.trim(),
                                 link = extractUrl(sharedText),
                                 date = nowString(),
-                                playlistIds = playlistIds
+                                playlistIds = targetIds
                             )
                         )
                         Toast.makeText(context, "Saved to $playlistNames", Toast.LENGTH_SHORT).show()
@@ -669,9 +697,12 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
 fun PlaylistMultiSelect(
     playlists: List<Playlist>,
     selectedIds: Set<String>,
+    alreadyIn: Set<String> = emptySet(),
     onToggle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val allAdded = playlists.isNotEmpty() && playlists.all { it.id in alreadyIn }
+
     Column(modifier = modifier) {
         Text(
             "Save to playlists",
@@ -684,12 +715,14 @@ fun PlaylistMultiSelect(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             playlists.forEach { playlist ->
-                val selected = playlist.id in selectedIds
+                val already = playlist.id in alreadyIn
+                val selected = !already && playlist.id in selectedIds
                 FilterChip(
                     selected = selected,
                     onClick = { onToggle(playlist.id) },
+                    enabled = !already,
                     label = { Text(playlist.name) },
-                    leadingIcon = if (selected) {
+                    leadingIcon = if (selected || already) {
                         {
                             Icon(
                                 Icons.Default.Check,
@@ -705,7 +738,12 @@ fun PlaylistMultiSelect(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Tap to pick more than one. A song can live in several playlists.",
+            when {
+                allAdded -> "This song is already in every playlist."
+                alreadyIn.isNotEmpty() ->
+                    "Greyed-out playlists already have this song. Tap the others to pick more than one."
+                else -> "Tap to pick more than one. A song can live in several playlists."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -716,6 +754,7 @@ fun PlaylistMultiSelect(
 @Composable
 fun AddSongDialog(
     playlists: List<Playlist>,
+    songs: List<Song>,
     initialPlaylistId: String,
     onDismiss: () -> Unit,
     onSave: (String, String, List<String>) -> Unit
@@ -732,6 +771,22 @@ fun AddSongDialog(
                 }
             )
         )
+    }
+
+    val alreadyIn = songs
+        .filter { it.matchesEntry(title, artist) }
+        .flatMap { it.playlistIds }
+        .toSet()
+    val selectableIds = playlists.map { it.id }.filterNot { it in alreadyIn }
+    val targetIds = selectedPlaylistIds.filterNot { it in alreadyIn }
+
+    LaunchedEffect(alreadyIn) {
+        val pruned = selectedPlaylistIds - alreadyIn
+        selectedPlaylistIds = when {
+            pruned.isNotEmpty() -> pruned
+            selectableIds.isNotEmpty() -> setOf(selectableIds.first())
+            else -> emptySet()
+        }
     }
 
     AlertDialog(
@@ -758,6 +813,7 @@ fun AddSongDialog(
                 PlaylistMultiSelect(
                     playlists = playlists,
                     selectedIds = selectedPlaylistIds,
+                    alreadyIn = alreadyIn,
                     onToggle = { id ->
                         selectedPlaylistIds = if (id in selectedPlaylistIds) {
                             if (selectedPlaylistIds.size <= 1) selectedPlaylistIds
@@ -771,8 +827,8 @@ fun AddSongDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(title.trim(), artist.trim(), selectedPlaylistIds.toList()) },
-                enabled = title.isNotBlank() || artist.isNotBlank()
+                onClick = { onSave(title.trim(), artist.trim(), targetIds) },
+                enabled = (title.isNotBlank() || artist.isNotBlank()) && targetIds.isNotEmpty()
             ) {
                 Text("Save")
             }

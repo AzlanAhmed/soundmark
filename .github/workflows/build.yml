@@ -43,19 +43,18 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.0
-          name: Soundmark v1.7.0
+          tag_name: v1.8.0
+          name: Soundmark v1.8.0
           body: |
-            Soundmark v1.7.0
+            Soundmark v1.8.0
 
-            - Save one song into several playlists at once with tappable playlist chips
-            - Works on the share screen and the manual "add song" screen
-            - Playlists count the song in each folder it belongs to
-            - Song cards show "in N playlists" when a song is in more than one
-            - Removing a song from one playlist keeps it in the others; it is deleted only when no playlists remain
+            - No more duplicate songs: a playlist that already contains the song is greyed out and can't be selected
+            - Matches by song name + artist (ignores capital letters and extra spaces)
+            - If all playlists already contain the song, saving is disabled and a hint explains why
+            - Works on both the share screen and the manual "add song" screen
 
             Updating:
-            - If you already installed v1.6.0, just install this over it. Your songs, playlists and API key stay.
+            - If you already installed v1.6.0 or newer, just install this over it. Your songs, playlists and API key stay.
             - If you are still on v1.5.0 or older, see the v1.6.0 release for the one-time uninstall steps.
 
             Add your IGramAPI key in Settings before the first share.

@@ -25,6 +25,17 @@ data class Song(
         get() = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" – ")
 }
 
+/** Case-insensitive title + artist match, used to avoid saving the same song twice. */
+fun Song.matchesEntry(title: String, artist: String): Boolean {
+    val draftTitle = normalizeEntry(title)
+    if (draftTitle.isBlank()) return false
+    return normalizeEntry(this.title) == draftTitle &&
+        normalizeEntry(this.artist) == normalizeEntry(artist)
+}
+
+private fun normalizeEntry(value: String): String =
+    value.trim().lowercase().replace(Regex("\\s+"), " ")
+
 class SongStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("soundmark_prefs", Context.MODE_PRIVATE)

@@ -5,7 +5,7 @@ A minimal Android app that catches Instagram links via the share sheet and files
 ## How it works
 
 1. **Share a reel or audio page:** Instagram → Share → **Soundmark**. Soundmark tries to fill in the title/artist.
-2. Confirm the details, tap one or more playlist chips, and tap **Save song**. A song can live in several playlists at once.
+2. Confirm the details, tap one or more playlist chips, and tap **Save song**. A song can live in several playlists at once. Playlists that already contain the same song (matched by name + artist) are greyed out so it can't be added twice.
 3. On the homepage, create new playlists with **New playlist** and tap a playlist to see its songs.
 4. Copy a song name or search for it in SimpMusic from the song card.
 5. Deleting a song inside a playlist removes it from that playlist only; it is deleted completely when it has no playlists left.

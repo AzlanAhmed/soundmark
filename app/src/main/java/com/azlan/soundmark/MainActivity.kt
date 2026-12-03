@@ -1,17 +1,19 @@
 package com.azlan.soundmark
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.ActivityNotFoundException
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,9 +27,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -35,11 +38,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -57,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,32 +101,70 @@ class MainActivity : ComponentActivity() {
 fun MainScreen() {
     val context = LocalContext.current
     val store = remember { SongStore(context) }
+    var playlists by remember { mutableStateOf(store.loadPlaylists()) }
     var songs by remember { mutableStateOf(store.load()) }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
+
+    val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
+    val visibleSongs = selectedPlaylist?.let { playlist ->
+        songs.filter { it.playlistId == playlist.id }
+    } ?: songs
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Soundmark", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "${songs.size} song${if (songs.size == 1) "" else "s"} saved  ·  v1.4",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+            if (selectedPlaylist != null) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                selectedPlaylist.name,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${visibleSongs.size} song${if (visibleSongs.size == 1) "" else "s"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { selectedPlaylistId = null }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
                 )
-            )
+            } else {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Soundmark", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.5",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            }
         },
         floatingActionButton = {
             FloatingActionButton(
@@ -130,66 +176,58 @@ fun MainScreen() {
             }
         }
     ) { padding ->
-        if (songs.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(32.dp)
-                ) {
-                    Icon(
-                        Icons.Default.MusicNote,
-                        contentDescription = null,
-                        modifier = Modifier.size(56.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "No songs yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Share an Instagram audio page to Soundmark, or add one manually with the + button.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        if (selectedPlaylist != null) {
+            if (visibleSongs.isEmpty()) {
+                EmptyPlaylistState(padding)
+            } else {
+                SongList(
+                    songs = visibleSongs,
+                    padding = padding,
+                    onCopy = { song ->
+                        copyToClipboard(context, song.displayName)
+                        Toast.makeText(context, "Copied: ${song.displayName}", Toast.LENGTH_SHORT).show()
+                    },
+                    onSearch = { song -> searchInSimpMusic(context, song) },
+                    onDelete = { song ->
+                        store.delete(song.id)
+                        songs = store.load()
+                    }
+                )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(songs, key = { it.id }) { song ->
-                    SongCard(
-                        song = song,
-                        onCopy = {
-                            copyToClipboard(context, song.displayName)
-                            Toast.makeText(context, "Copied: ${song.displayName}", Toast.LENGTH_SHORT).show()
-                        },
-                        onSearch = { searchInSimpMusic(context, song) },
-                        onDelete = {
-                            store.delete(song.id)
-                            songs = store.load()
-                        }
-                    )
-                }
-            }
+            PlaylistList(
+                playlists = playlists,
+                songs = songs,
+                padding = padding,
+                onCreate = { showNewPlaylistDialog = true },
+                onOpen = { playlist -> selectedPlaylistId = playlist.id },
+                onDelete = { playlist -> playlistToDelete = playlist }
+            )
         }
     }
 
     if (showAddDialog) {
+        val initialPlaylistId = selectedPlaylistId
+            ?: playlists.firstOrNull()?.id
+            ?: DEFAULT_PLAYLIST_ID
+
         AddSongDialog(
+            playlists = playlists,
+            initialPlaylistId = initialPlaylistId,
             onDismiss = { showAddDialog = false },
-            onSave = { title, artist ->
-                store.add(Song(title = title, artist = artist, link = "", date = nowString()))
+            onSave = { title, artist, playlistId ->
+                store.add(
+                    Song(
+                        title = title,
+                        artist = artist,
+                        link = "",
+                        date = nowString(),
+                        playlistId = playlistId
+                    )
+                )
                 songs = store.load()
                 showAddDialog = false
+                Toast.makeText(context, "Song saved", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -204,6 +242,226 @@ fun MainScreen() {
                 showSettings = false
             }
         )
+    }
+
+    if (showNewPlaylistDialog) {
+        NewPlaylistDialog(
+            onDismiss = { showNewPlaylistDialog = false },
+            onSave = { name ->
+                val trimmed = name.trim()
+                when {
+                    trimmed.isBlank() -> {
+                        Toast.makeText(context, "Enter a playlist name", Toast.LENGTH_SHORT).show()
+                    }
+                    playlists.any { it.name.equals(trimmed, true) } -> {
+                        Toast.makeText(context, "That playlist already exists", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> {
+                        store.createPlaylist(trimmed)
+                        playlists = store.loadPlaylists()
+                        showNewPlaylistDialog = false
+                        Toast.makeText(context, "Playlist created", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    playlistToDelete?.let { playlist ->
+        val fallbackName = playlists.firstOrNull { it.id == DEFAULT_PLAYLIST_ID }?.name
+            ?: DEFAULT_PLAYLIST_NAME
+        AlertDialog(
+            onDismissRequest = { playlistToDelete = null },
+            title = { Text("Delete playlist?") },
+            text = { Text("Songs in \"${playlist.name}\" will move to \"$fallbackName\".") },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.deletePlaylist(playlist.id)
+                    playlists = store.loadPlaylists()
+                    songs = store.load()
+                    playlistToDelete = null
+                    Toast.makeText(context, "Playlist deleted", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { playlistToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PlaylistList(
+    playlists: List<Playlist>,
+    songs: List<Song>,
+    padding: PaddingValues,
+    onCreate: () -> Unit,
+    onOpen: (Playlist) -> Unit,
+    onDelete: (Playlist) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Playlists",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                TextButton(onClick = onCreate) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("New playlist")
+                }
+            }
+        }
+
+        items(playlists, key = { it.id }) { playlist ->
+            val deleteAction: (() -> Unit)? = if (playlist.id != DEFAULT_PLAYLIST_ID) {
+                { onDelete(playlist) }
+            } else {
+                null
+            }
+            PlaylistCard(
+                playlist = playlist,
+                songCount = songs.count { it.playlistId == playlist.id },
+                onOpen = { onOpen(playlist) },
+                onDelete = deleteAction
+            )
+        }
+
+        if (songs.isEmpty()) {
+            item {
+                Text(
+                    "Share an Instagram audio page to Soundmark, or tap + to add a song manually.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistCard(
+    playlist: Playlist,
+    songCount: Int,
+    onOpen: () -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable { onOpen() },
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    playlist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "$songCount song${if (songCount == 1) "" else "s"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            onDelete?.let { delete ->
+                IconButton(onClick = delete) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete playlist",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyPlaylistState(padding: PaddingValues) {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Icon(
+                Icons.Default.Folder,
+                contentDescription = null,
+                modifier = Modifier.size(56.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "This playlist is empty",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Share a song to Soundmark or tap + to add one here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SongList(
+    songs: List<Song>,
+    padding: PaddingValues,
+    onCopy: (Song) -> Unit,
+    onSearch: (Song) -> Unit,
+    onDelete: (Song) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items(songs, key = { it.id }) { song ->
+            SongCard(
+                song = song,
+                onCopy = { onCopy(song) },
+                onSearch = { onSearch(song) },
+                onDelete = { onDelete(song) }
+            )
+        }
     }
 }
 
@@ -266,6 +524,7 @@ fun SongCard(
 fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SongStore(context) }
+    val playlists = remember { store.loadPlaylists() }
 
     val isReel = remember { LinkResolver.isReelUrl(sharedText) }
     var title by remember { mutableStateOf("") }
@@ -273,32 +532,17 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     var detail by remember { mutableStateOf("") }
     var isResolving by remember { mutableStateOf(true) }
     var keyConfigured by remember { mutableStateOf(store.apiKey.isNotBlank()) }
+    var selectedPlaylistId by remember {
+        mutableStateOf(playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID)
+    }
+
+    val selectedPlaylistName = playlists.firstOrNull { it.id == selectedPlaylistId }?.name
+        ?: DEFAULT_PLAYLIST_NAME
 
     LaunchedEffect(sharedText) {
         val info = LinkResolver.resolve(sharedText, store.apiKey)
         keyConfigured = store.apiKey.isNotBlank()
         detail = info.detail
-
-        // Reel shares are saved straight away when the song is identified.
-        if (isReel && info.isValid) {
-            val link = extractUrl(sharedText)
-            if (link.isNotBlank() && store.load().any { it.link == link }) {
-                Toast.makeText(context, "Already in your list", Toast.LENGTH_SHORT).show()
-            } else {
-                store.add(
-                    Song(
-                        title = info.title.trim(),
-                        artist = info.artist.trim(),
-                        link = link,
-                        date = nowString()
-                    )
-                )
-                Toast.makeText(context, "Saved: ${info.title.trim()}", Toast.LENGTH_SHORT).show()
-            }
-            onDone()
-            return@LaunchedEffect
-        }
-
         title = info.title
         artist = info.artist
         isResolving = false
@@ -316,10 +560,7 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp)
         ) {
             Text(
-                if (isReel)
-                    "Reel detected — the song will be saved automatically if we can identify it."
-                else
-                    "Check the details and save. You can search for it in SimpMusic later.",
+                "Check the details, choose a playlist, and save. You can search for it in SimpMusic later.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -352,6 +593,12 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
+            Spacer(Modifier.height(12.dp))
+            PlaylistDropdown(
+                playlists = playlists,
+                selectedPlaylistId = selectedPlaylistId,
+                onSelected = { selectedPlaylistId = it }
+            )
 
             if (!isResolving && title.isBlank()) {
                 Spacer(Modifier.height(12.dp))
@@ -381,10 +628,11 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                                 title = title.trim(),
                                 artist = artist.trim(),
                                 link = extractUrl(sharedText),
-                                date = nowString()
+                                date = nowString(),
+                                playlistId = selectedPlaylistId
                             )
                         )
-                        Toast.makeText(context, "Saved to Soundmark", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Saved to $selectedPlaylistName", Toast.LENGTH_SHORT).show()
                         onDone()
                     },
                     modifier = Modifier.weight(1f)
@@ -399,10 +647,70 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSongDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+fun PlaylistDropdown(
+    playlists: List<Playlist>,
+    selectedPlaylistId: String,
+    onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = playlists.firstOrNull { it.id == selectedPlaylistId } ?: playlists.firstOrNull()
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = selected?.name ?: "No playlists",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Playlist") },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            playlists.forEach { playlist ->
+                DropdownMenuItem(
+                    text = { Text(playlist.name) },
+                    onClick = {
+                        onSelected(playlist.id)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSongDialog(
+    playlists: List<Playlist>,
+    initialPlaylistId: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String) -> Unit
+) {
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
+    var selectedPlaylistId by remember {
+        mutableStateOf(
+            if (playlists.any { it.id == initialPlaylistId }) {
+                initialPlaylistId
+            } else {
+                playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -424,10 +732,59 @@ fun AddSongDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+                Spacer(Modifier.height(10.dp))
+                PlaylistDropdown(
+                    playlists = playlists,
+                    selectedPlaylistId = selectedPlaylistId,
+                    onSelected = { selectedPlaylistId = it }
+                )
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(title.trim(), artist.trim()) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(title.trim(), artist.trim(), selectedPlaylistId) },
+                enabled = title.isNotBlank() || artist.isNotBlank()
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun NewPlaylistDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New playlist") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Playlist name") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(name.trim()) },
+                enabled = name.isNotBlank()
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
     )
 }
 
@@ -445,7 +802,7 @@ fun SettingsDialog(
         text = {
             Column {
                 Text(
-                    "Paste your IGramAPI key to look up songs automatically when you share an Instagram audio link. The key stays on this device.",
+                    "Paste your IGramAPI key to look up songs automatically when you share an Instagram link. The key stays on this device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

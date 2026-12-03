@@ -43,14 +43,16 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.0
-          name: Soundmark v1.4.0
+          tag_name: v1.5.0
+          name: Soundmark v1.5.0
           body: |
-            Soundmark v1.4.0
+            Soundmark v1.5.0
 
-            - Fixed a 404 from the Audio API blocking the Media API fallback for reels
-            - Private / deleted / restricted reels are now explained clearly
-            - Reel shares still save automatically; audio pages keep the confirm screen
+            - Playlists: create folders on the homepage and open them to see their songs
+            - Choose a playlist from a dropdown when confirming a shared song
+            - Manual "add song" also asks which playlist to use
+            - Deleting a playlist moves its songs back to "My Songs"
+            - Every share now opens the confirm screen so you can pick a playlist
 
             Add your IGramAPI key in Settings before the first share.
             Install: download the APK below and allow "Install unknown apps" when prompted.

@@ -1,12 +1,13 @@
 # Soundmark
 
-A minimal Android app that catches Instagram audio links via the share sheet and keeps a list of song names for later.
+A minimal Android app that catches Instagram links via the share sheet and files song names into playlist folders.
 
 ## How it works
 
-1. **Share a reel directly:** Instagram → Share → **Soundmark**. Soundmark finds the song used in the reel and saves it to your list automatically.
-2. **Or share an audio page:** tap the audio name to open the audio page, then Share → **Soundmark**. The title/artist are filled in and you confirm before saving.
-3. Later, open Soundmark, see all saved songs, copy a name or search for it in SimpMusic.
+1. **Share a reel or audio page:** Instagram → Share → **Soundmark**. Soundmark tries to fill in the title/artist.
+2. Confirm the details, pick a playlist from the dropdown, and tap **Save song**.
+3. On the homepage, create new playlists with **New** and tap a playlist to see its songs.
+4. Copy a song name or search for it in SimpMusic from the song card.
 
 Before the first share, open **Settings** (gear icon) and paste your IGramAPI key. It is stored only on your device, never in the app source or on GitHub. If you don't enter a key, the form still opens — just type the song name yourself.
 

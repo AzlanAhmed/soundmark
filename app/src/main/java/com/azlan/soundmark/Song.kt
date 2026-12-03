@@ -19,7 +19,9 @@ data class Song(
     val artist: String,
     val link: String,
     val date: String,
-    val playlistIds: List<String> = listOf(DEFAULT_PLAYLIST_ID)
+    val playlistIds: List<String> = listOf(DEFAULT_PLAYLIST_ID),
+    /** File name inside the app's thumbnails folder, or blank when there is no artwork. */
+    val thumbnailFile: String = ""
 ) {
     val displayName: String
         get() = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" – ")
@@ -38,7 +40,8 @@ private fun normalizeEntry(value: String): String =
 
 class SongStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences("soundmark_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("soundmark_prefs", Context.MODE_PRIVATE)
 
     var apiKey: String
         get() = prefs.getString(KEY_API_KEY, "") ?: ""
@@ -133,7 +136,8 @@ class SongStore(context: Context) {
                     artist = o.optString("artist", ""),
                     link = o.optString("link", ""),
                     date = o.optString("date", ""),
-                    playlistIds = readPlaylistIds(o)
+                    playlistIds = readPlaylistIds(o),
+                    thumbnailFile = o.optString("thumbnailFile", "")
                 )
             }
         } catch (e: Exception) {
@@ -169,6 +173,7 @@ class SongStore(context: Context) {
             o.put("link", s.link)
             o.put("date", s.date)
             o.put("playlistIds", JSONArray(s.playlistIds))
+            o.put("thumbnailFile", s.thumbnailFile)
             arr.put(o)
         }
         prefs.edit().putString(KEY_SONGS, arr.toString()).apply()
@@ -181,7 +186,9 @@ class SongStore(context: Context) {
     }
 
     fun delete(id: String) {
-        save(load().filterNot { it.id == id })
+        val songs = load()
+        songs.firstOrNull { it.id == id }?.let { ThumbnailStore.delete(appContext, it.thumbnailFile) }
+        save(songs.filterNot { it.id == id })
     }
 
     /** Removes a song from one playlist, deleting it only if no playlists are left. */
@@ -191,7 +198,12 @@ class SongStore(context: Context) {
                 song
             } else {
                 val ids = song.playlistIds - playlistId
-                if (ids.isEmpty()) null else song.copy(playlistIds = ids)
+                if (ids.isEmpty()) {
+                    ThumbnailStore.delete(appContext, song.thumbnailFile)
+                    null
+                } else {
+                    song.copy(playlistIds = ids)
+                }
             }
         }
         save(updated)
@@ -199,6 +211,7 @@ class SongStore(context: Context) {
 
     fun clear() {
         prefs.edit().remove(KEY_SONGS).apply()
+        ThumbnailStore.deleteAll(appContext)
     }
 
     private companion object {

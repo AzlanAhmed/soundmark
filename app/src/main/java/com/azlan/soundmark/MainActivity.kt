@@ -5,10 +5,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -60,17 +64,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -133,6 +144,15 @@ fun MainScreen(
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
 
+    // Clean up artwork left behind if a share was abandoned or the app was closed.
+    LaunchedEffect(Unit) {
+        val referenced = store.load()
+            .map { it.thumbnailFile }
+            .filter { it.isNotBlank() }
+            .toSet()
+        ThumbnailStore.prune(context, referenced)
+    }
+
     val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
     val visibleSongs = selectedPlaylist?.let { playlist ->
         songs.filter { playlist.id in it.playlistIds }
@@ -173,7 +193,7 @@ fun MainScreen(
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.9",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.10",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -594,44 +614,93 @@ fun SongCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                song.title.ifBlank { "Untitled" },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (song.artist.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            SongThumbnail(fileName = song.thumbnailFile, size = 56.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    song.artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    song.title.ifBlank { "Untitled" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                song.date +
-                    if (playlistCount > 1) "  ·  in $playlistCount playlists" else "",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onCopy) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy name")
-                }
-                IconButton(onClick = onSearch) {
-                    Icon(Icons.Default.Search, contentDescription = "Search in SimpMusic")
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Delete",
-                        tint = MaterialTheme.colorScheme.error
+                if (song.artist.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        song.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    song.date +
+                        if (playlistCount > 1) "  ·  in $playlistCount playlists" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = onCopy) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy name")
+                    }
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Default.Search, contentDescription = "Search in SimpMusic")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Delete",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+/** Shows saved artwork, or a music note placeholder while there is none. */
+@Composable
+private fun SongThumbnail(
+    fileName: String,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = fileName) {
+        value = if (fileName.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { ThumbnailStore.load(context, fileName) }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surface),
+        contentAlignment = Alignment.Center
+    ) {
+        val artwork = bitmap
+        if (artwork != null) {
+            Image(
+                bitmap = artwork.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                Icons.Default.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(size * 0.45f)
+            )
         }
     }
 }
@@ -650,6 +719,7 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     var detail by remember { mutableStateOf("") }
     var isResolving by remember { mutableStateOf(true) }
     var keyConfigured by remember { mutableStateOf(store.apiKey.isNotBlank()) }
+    var thumbnailFile by remember { mutableStateOf("") }
     var selectedPlaylistIds by remember {
         mutableStateOf(setOf(playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID))
     }
@@ -677,7 +747,13 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
         detail = info.detail
         title = info.title
         artist = info.artist
+        thumbnailFile = ThumbnailStore.download(context, info.thumbnailUrl)
         isResolving = false
+    }
+
+    val discardThumbnail = {
+        ThumbnailStore.delete(context, thumbnailFile)
+        thumbnailFile = ""
     }
 
     Scaffold(
@@ -710,21 +786,27 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                 Spacer(Modifier.height(20.dp))
             }
 
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Song name") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = artist,
-                onValueChange = { artist = it },
-                label = { Text("Artist (optional)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SongThumbnail(fileName = thumbnailFile, size = 64.dp)
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Song name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = artist,
+                        onValueChange = { artist = it },
+                        label = { Text("Artist (optional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            }
             Spacer(Modifier.height(12.dp))
             PlaylistMultiSelect(
                 playlists = playlists,
@@ -781,7 +863,8 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                                 artist = artist.trim(),
                                 link = extractUrl(sharedText),
                                 date = nowString(),
-                                playlistIds = targetIds
+                                playlistIds = targetIds,
+                                thumbnailFile = thumbnailFile
                             )
                         )
                         Toast.makeText(context, "Saved to $playlistNames", Toast.LENGTH_SHORT).show()
@@ -791,7 +874,10 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                 ) {
                     Text("Save song")
                 }
-                TextButton(onClick = onDone) {
+                TextButton(onClick = {
+                    discardThumbnail()
+                    onDone()
+                }) {
                     Text("Cancel")
                 }
             }

@@ -12,7 +12,9 @@ data class SongInfo(
     val title: String,
     val artist: String,
     /** Short explanation shown in the form when detection fails. */
-    val detail: String = ""
+    val detail: String = "",
+    /** Temporary CDN artwork link, downloaded and stored while saving. */
+    val thumbnailUrl: String = ""
 ) {
     /** Reject generic page labels such as "Instagram" or "Audio on Instagram". */
     val isValid: Boolean
@@ -170,7 +172,11 @@ object LinkResolver {
             .ifBlank { artistObj?.stringOrBlank("username").orEmpty() }
             .ifBlank { json.stringOrBlank("artist") }
 
-        return SongInfo(singleLine(title), singleLine(artist))
+        return SongInfo(
+            singleLine(title),
+            singleLine(artist),
+            thumbnailUrl = json.stringOrBlank("cover_artwork_url")
+        )
     }
 
     private fun mediaLookup(url: String, apiKey: String): SongInfo {
@@ -178,9 +184,20 @@ object LinkResolver {
         val json = getJson("https://api.igramapi.com/v1/media?url=$encoded", apiKey)
         val audio = json.optJSONObject("audio") ?: return SongInfo("", "")
 
+        val firstSlideThumb = json.optJSONArray("slides")
+            ?.takeIf { it.length() > 0 }
+            ?.optJSONObject(0)
+            ?.stringOrBlank("thumbnail")
+            .orEmpty()
+
+        val thumbnail = json.stringOrBlank("thumbnail")
+            .ifBlank { firstSlideThumb }
+            .ifBlank { audio.stringOrBlank("cover_artwork_url") }
+
         return SongInfo(
             singleLine(audio.stringOrBlank("title")),
-            singleLine(audio.stringOrBlank("artist"))
+            singleLine(audio.stringOrBlank("artist")),
+            thumbnailUrl = thumbnail
         )
     }
 

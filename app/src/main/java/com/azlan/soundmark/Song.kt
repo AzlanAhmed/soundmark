@@ -19,7 +19,7 @@ data class Song(
     val artist: String,
     val link: String,
     val date: String,
-    val playlistId: String = DEFAULT_PLAYLIST_ID
+    val playlistIds: List<String> = listOf(DEFAULT_PLAYLIST_ID)
 ) {
     val displayName: String
         get() = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" – ")
@@ -97,7 +97,16 @@ class SongStore(context: Context) {
         savePlaylists(remaining)
 
         save(load().map { song ->
-            if (song.playlistId == id) song.copy(playlistId = DEFAULT_PLAYLIST_ID) else song
+            if (id !in song.playlistIds) {
+                song
+            } else {
+                val ids = song.playlistIds - id
+                if (ids.isEmpty()) {
+                    song.copy(playlistIds = listOf(DEFAULT_PLAYLIST_ID))
+                } else {
+                    song.copy(playlistIds = ids)
+                }
+            }
         })
     }
 
@@ -113,13 +122,30 @@ class SongStore(context: Context) {
                     artist = o.optString("artist", ""),
                     link = o.optString("link", ""),
                     date = o.optString("date", ""),
-                    playlistId = o.optString("playlistId", DEFAULT_PLAYLIST_ID)
-                        .ifBlank { DEFAULT_PLAYLIST_ID }
+                    playlistIds = readPlaylistIds(o)
                 )
             }
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    private fun readPlaylistIds(o: JSONObject): List<String> {
+        // Current format: an array of playlist ids.
+        val array = o.optJSONArray("playlistIds")
+        if (array != null) {
+            val ids = (0 until array.length())
+                .map { index -> array.optString(index, "") }
+                .filter { it.isNotBlank() }
+                .distinct()
+            if (ids.isNotEmpty()) return ids
+        }
+
+        // Older format: a single playlistId string.
+        return listOf(
+            o.optString("playlistId", DEFAULT_PLAYLIST_ID)
+                .ifBlank { DEFAULT_PLAYLIST_ID }
+        )
     }
 
     fun save(songs: List<Song>) {
@@ -131,7 +157,7 @@ class SongStore(context: Context) {
             o.put("artist", s.artist)
             o.put("link", s.link)
             o.put("date", s.date)
-            o.put("playlistId", s.playlistId)
+            o.put("playlistIds", JSONArray(s.playlistIds))
             arr.put(o)
         }
         prefs.edit().putString(KEY_SONGS, arr.toString()).apply()
@@ -145,6 +171,19 @@ class SongStore(context: Context) {
 
     fun delete(id: String) {
         save(load().filterNot { it.id == id })
+    }
+
+    /** Removes a song from one playlist, deleting it only if no playlists are left. */
+    fun removeFromPlaylist(songId: String, playlistId: String) {
+        val updated = load().mapNotNull { song ->
+            if (song.id != songId) {
+                song
+            } else {
+                val ids = song.playlistIds - playlistId
+                if (ids.isEmpty()) null else song.copy(playlistIds = ids)
+            }
+        }
+        save(updated)
     }
 
     fun clear() {

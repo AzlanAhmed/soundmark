@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
@@ -38,15 +41,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -111,7 +111,7 @@ fun MainScreen() {
 
     val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
     val visibleSongs = selectedPlaylist?.let { playlist ->
-        songs.filter { it.playlistId == playlist.id }
+        songs.filter { playlist.id in it.playlistIds }
     } ?: songs
 
     Scaffold(
@@ -149,7 +149,7 @@ fun MainScreen() {
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.5",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.7",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -189,8 +189,14 @@ fun MainScreen() {
                     },
                     onSearch = { song -> searchInSimpMusic(context, song) },
                     onDelete = { song ->
-                        store.delete(song.id)
+                        val wasOnlyHere = song.playlistIds.size <= 1
+                        store.removeFromPlaylist(song.id, selectedPlaylist.id)
                         songs = store.load()
+                        Toast.makeText(
+                            context,
+                            if (wasOnlyHere) "Song deleted" else "Removed from ${selectedPlaylist.name}",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 )
             }
@@ -215,14 +221,14 @@ fun MainScreen() {
             playlists = playlists,
             initialPlaylistId = initialPlaylistId,
             onDismiss = { showAddDialog = false },
-            onSave = { title, artist, playlistId ->
+            onSave = { title, artist, playlistIds ->
                 store.add(
                     Song(
                         title = title,
                         artist = artist,
                         link = "",
                         date = nowString(),
-                        playlistId = playlistId
+                        playlistIds = playlistIds
                     )
                 )
                 songs = store.load()
@@ -339,7 +345,7 @@ private fun PlaylistList(
             }
             PlaylistCard(
                 playlist = playlist,
-                songCount = songs.count { it.playlistId == playlist.id },
+                songCount = songs.count { playlist.id in it.playlistIds },
                 onOpen = { onOpen(playlist) },
                 onDelete = deleteAction
             )
@@ -457,6 +463,7 @@ private fun SongList(
         items(songs, key = { it.id }) { song ->
             SongCard(
                 song = song,
+                playlistCount = song.playlistIds.size,
                 onCopy = { onCopy(song) },
                 onSearch = { onSearch(song) },
                 onDelete = { onDelete(song) }
@@ -468,6 +475,7 @@ private fun SongList(
 @Composable
 fun SongCard(
     song: Song,
+    playlistCount: Int = 1,
     onCopy: () -> Unit,
     onSearch: () -> Unit,
     onDelete: () -> Unit
@@ -494,7 +502,8 @@ fun SongCard(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                song.date,
+                song.date +
+                    if (playlistCount > 1) "  ·  in $playlistCount playlists" else "",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -532,12 +541,9 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     var detail by remember { mutableStateOf("") }
     var isResolving by remember { mutableStateOf(true) }
     var keyConfigured by remember { mutableStateOf(store.apiKey.isNotBlank()) }
-    var selectedPlaylistId by remember {
-        mutableStateOf(playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID)
+    var selectedPlaylistIds by remember {
+        mutableStateOf(setOf(playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID))
     }
-
-    val selectedPlaylistName = playlists.firstOrNull { it.id == selectedPlaylistId }?.name
-        ?: DEFAULT_PLAYLIST_NAME
 
     LaunchedEffect(sharedText) {
         val info = LinkResolver.resolve(sharedText, store.apiKey)
@@ -560,7 +566,7 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp)
         ) {
             Text(
-                "Check the details, choose a playlist, and save. You can search for it in SimpMusic later.",
+                "Check the details, choose one or more playlists, and save. You can search for it in SimpMusic later.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -594,10 +600,17 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                 singleLine = true
             )
             Spacer(Modifier.height(12.dp))
-            PlaylistDropdown(
+            PlaylistMultiSelect(
                 playlists = playlists,
-                selectedPlaylistId = selectedPlaylistId,
-                onSelected = { selectedPlaylistId = it }
+                selectedIds = selectedPlaylistIds,
+                onToggle = { id ->
+                    selectedPlaylistIds = if (id in selectedPlaylistIds) {
+                        if (selectedPlaylistIds.size <= 1) selectedPlaylistIds
+                        else selectedPlaylistIds - id
+                    } else {
+                        selectedPlaylistIds + id
+                    }
+                }
             )
 
             if (!isResolving && title.isBlank()) {
@@ -623,16 +636,20 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
                             Toast.makeText(context, "Enter a song name first", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
+                        val playlistIds = selectedPlaylistIds.toList()
+                        val playlistNames = playlists
+                            .filter { it.id in selectedPlaylistIds }
+                            .joinToString(", ") { it.name }
                         store.add(
                             Song(
                                 title = title.trim(),
                                 artist = artist.trim(),
                                 link = extractUrl(sharedText),
                                 date = nowString(),
-                                playlistId = selectedPlaylistId
+                                playlistIds = playlistIds
                             )
                         )
-                        Toast.makeText(context, "Saved to $selectedPlaylistName", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Saved to $playlistNames", Toast.LENGTH_SHORT).show()
                         onDone()
                     },
                     modifier = Modifier.weight(1f)
@@ -647,68 +664,73 @@ fun ShareScreen(sharedText: String, onDone: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlaylistDropdown(
+fun PlaylistMultiSelect(
     playlists: List<Playlist>,
-    selectedPlaylistId: String,
-    onSelected: (String) -> Unit,
+    selectedIds: Set<String>,
+    onToggle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    val selected = playlists.firstOrNull { it.id == selectedPlaylistId } ?: playlists.firstOrNull()
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        modifier = modifier
-    ) {
-        OutlinedTextField(
-            value = selected?.name ?: "No playlists",
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("Playlist") },
-            trailingIcon = {
-                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+    Column(modifier = modifier) {
+        Text(
+            "Save to playlists",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             playlists.forEach { playlist ->
-                DropdownMenuItem(
-                    text = { Text(playlist.name) },
-                    onClick = {
-                        onSelected(playlist.id)
-                        expanded = false
+                val selected = playlist.id in selectedIds
+                FilterChip(
+                    selected = selected,
+                    onClick = { onToggle(playlist.id) },
+                    label = { Text(playlist.name) },
+                    leadingIcon = if (selected) {
+                        {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        null
                     }
                 )
             }
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Tap to pick more than one. A song can live in several playlists.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddSongDialog(
     playlists: List<Playlist>,
     initialPlaylistId: String,
     onDismiss: () -> Unit,
-    onSave: (String, String, String) -> Unit
+    onSave: (String, String, List<String>) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
-    var selectedPlaylistId by remember {
+    var selectedPlaylistIds by remember {
         mutableStateOf(
-            if (playlists.any { it.id == initialPlaylistId }) {
-                initialPlaylistId
-            } else {
-                playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID
-            }
+            setOf(
+                if (playlists.any { it.id == initialPlaylistId }) {
+                    initialPlaylistId
+                } else {
+                    playlists.firstOrNull()?.id ?: DEFAULT_PLAYLIST_ID
+                }
+            )
         )
     }
 
@@ -733,16 +755,23 @@ fun AddSongDialog(
                     singleLine = true
                 )
                 Spacer(Modifier.height(10.dp))
-                PlaylistDropdown(
+                PlaylistMultiSelect(
                     playlists = playlists,
-                    selectedPlaylistId = selectedPlaylistId,
-                    onSelected = { selectedPlaylistId = it }
+                    selectedIds = selectedPlaylistIds,
+                    onToggle = { id ->
+                        selectedPlaylistIds = if (id in selectedPlaylistIds) {
+                            if (selectedPlaylistIds.size <= 1) selectedPlaylistIds
+                            else selectedPlaylistIds - id
+                        } else {
+                            selectedPlaylistIds + id
+                        }
+                    }
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(title.trim(), artist.trim(), selectedPlaylistId) },
+                onClick = { onSave(title.trim(), artist.trim(), selectedPlaylistIds.toList()) },
                 enabled = title.isNotBlank() || artist.isNotBlank()
             ) {
                 Text("Save")

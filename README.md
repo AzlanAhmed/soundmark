@@ -5,9 +5,10 @@ A minimal Android app that catches Instagram links via the share sheet and files
 ## How it works
 
 1. **Share a reel or audio page:** Instagram → Share → **Soundmark**. Soundmark tries to fill in the title/artist.
-2. Confirm the details, pick a playlist from the dropdown, and tap **Save song**.
-3. On the homepage, create new playlists with **New** and tap a playlist to see its songs.
+2. Confirm the details, tap one or more playlist chips, and tap **Save song**. A song can live in several playlists at once.
+3. On the homepage, create new playlists with **New playlist** and tap a playlist to see its songs.
 4. Copy a song name or search for it in SimpMusic from the song card.
+5. Deleting a song inside a playlist removes it from that playlist only; it is deleted completely when it has no playlists left.
 
 Before the first share, open **Settings** (gear icon) and paste your IGramAPI key. It is stored only on your device, never in the app source or on GitHub. If you don't enter a key, the form still opens — just type the song name yourself.
 

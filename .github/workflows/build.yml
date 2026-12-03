@@ -43,21 +43,20 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.6.0
-          name: Soundmark v1.6.0
+          tag_name: v1.7.0
+          name: Soundmark v1.7.0
           body: |
-            Soundmark v1.6.0
+            Soundmark v1.7.0
 
-            This update fixes "App not installed as package conflicts with an existing package".
+            - Save one song into several playlists at once with tappable playlist chips
+            - Works on the share screen and the manual "add song" screen
+            - Playlists count the song in each folder it belongs to
+            - Song cards show "in N playlists" when a song is in more than one
+            - Removing a song from one playlist keeps it in the others; it is deleted only when no playlists remain
 
-            - The app is now signed with one fixed key, so future versions install straight over the old one
-            - Includes all playlist features from v1.5.0 (folders, playlist dropdown when saving)
-
-            IMPORTANT - one-time reinstall:
-            1. Old versions were signed with a random key, so this build cannot install over them.
-            2. Write down any songs you want to keep (they live only on the phone).
-            3. Uninstall the old Soundmark, then install this APK.
-            4. From this version onward, updates install normally without uninstalling.
+            Updating:
+            - If you already installed v1.6.0, just install this over it. Your songs, playlists and API key stay.
+            - If you are still on v1.5.0 or older, see the v1.6.0 release for the one-time uninstall steps.
 
             Add your IGramAPI key in Settings before the first share.
             Install: download the APK below and allow "Install unknown apps" when prompted.

@@ -12,6 +12,8 @@ A minimal Android app that catches Instagram links via the share sheet and files
 
 Before the first share, open **Settings** (gear icon) and paste your IGramAPI key. It is stored only on your device, never in the app source or on GitHub. If you don't enter a key, the form still opens — just type the song name yourself.
 
+On launch, Soundmark checks the latest GitHub release. If a newer version exists, a popup shows the new version number and its changelog, with a **Download** button.
+
 No accounts, no tracking.
 
 ## Build

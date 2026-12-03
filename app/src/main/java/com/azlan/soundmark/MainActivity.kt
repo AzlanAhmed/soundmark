@@ -21,12 +21,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
@@ -66,6 +69,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,6 +78,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private var pendingShare by mutableStateOf<String?>(null)
+    private var updateInfo by mutableStateOf<UpdateInfo?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,7 +89,22 @@ class MainActivity : ComponentActivity() {
                 if (share != null) {
                     ShareScreen(sharedText = share, onDone = { pendingShare = null })
                 } else {
-                    MainScreen()
+                    MainScreen(
+                        updateInfo = updateInfo,
+                        onDismissUpdate = { updateInfo = null }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingShare == null && UpdateChecker.shouldCheck()) {
+            lifecycleScope.launch {
+                val info = UpdateChecker.check(BuildConfig.VERSION_NAME)
+                if (info != null && pendingShare == null) {
+                    updateInfo = info
                 }
             }
         }
@@ -98,7 +119,10 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen() {
+fun MainScreen(
+    updateInfo: UpdateInfo? = null,
+    onDismissUpdate: () -> Unit = {}
+) {
     val context = LocalContext.current
     val store = remember { SongStore(context) }
     var playlists by remember { mutableStateOf(store.loadPlaylists()) }
@@ -149,7 +173,7 @@ fun MainScreen() {
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.8",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.9",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -299,6 +323,89 @@ fun MainScreen() {
             }
         )
     }
+
+    updateInfo?.let { info ->
+        UpdateAvailableDialog(
+            info = info,
+            currentVersion = BuildConfig.VERSION_NAME,
+            onDownload = {
+                UpdateChecker.download(context, info.downloadUrl)
+                onDismissUpdate()
+            },
+            onDismiss = onDismissUpdate
+        )
+    }
+}
+
+@Composable
+private fun UpdateAvailableDialog(
+    info: UpdateInfo,
+    currentVersion: String,
+    onDownload: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val changelog = formatChangelog(info.changelog)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update available") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "Soundmark v${info.version} is ready to install.",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "You have v$currentVersion.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (changelog.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        changelog,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDownload) {
+                Text("Download")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Later")
+            }
+        }
+    )
+}
+
+/** Turns the release notes Markdown into something readable in a plain Text. */
+private fun formatChangelog(body: String): String {
+    val lines = body.trim().lines().toMutableList()
+
+    // The release body often starts with "Soundmark vX.Y.Z", which the
+    // dialog title already covers.
+    if (lines.firstOrNull()?.trim()?.startsWith("Soundmark v", ignoreCase = true) == true) {
+        lines.removeAt(0)
+        if (lines.firstOrNull()?.isBlank() == true) lines.removeAt(0)
+    }
+
+    return lines.joinToString("\n") { line ->
+        line.replace("**", "")
+            .replace("__", "")
+            .replace(Regex("^\\s*[-*]\\s+"), "• ")
+    }
+        .replace(Regex("\\n{3,}"), "\n\n")
+        .trim()
 }
 
 @Composable

@@ -43,15 +43,14 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.8.0
-          name: Soundmark v1.8.0
+          tag_name: v1.9.0
+          name: Soundmark v1.9.0
           body: |
-            Soundmark v1.8.0
+            Soundmark v1.9.0
 
-            - No more duplicate songs: a playlist that already contains the song is greyed out and can't be selected
-            - Matches by song name + artist (ignores capital letters and extra spaces)
-            - If all playlists already contain the song, saving is disabled and a hint explains why
-            - Works on both the share screen and the manual "add song" screen
+            - The app now checks for updates when you open it
+            - If a newer version exists, a popup shows its version number and full changelog
+            - Tap Download to open the new APK in your browser, then install it over the old app
 
             Updating:
             - If you already installed v1.6.0 or newer, just install this over it. Your songs, playlists and API key stay.

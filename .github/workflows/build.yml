@@ -43,15 +43,12 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.10.0
-          name: Soundmark v1.10.0
+          tag_name: v1.11.0
+          name: Soundmark v1.11.0
           body: |
-            Soundmark v1.10.0
+            Soundmark v1.11.0
 
-            - Songs now show their artwork, pulled from the Instagram link you share
-            - Artwork is downloaded to your device once, so it still shows after the temporary Instagram link expires
-            - The confirm screen previews the artwork before you save
-            - Manual songs without a link show a music-note placeholder
+            - Song artwork thumbnails on cards are 2x larger for easier browsing
 
             Updating:
             - If you already installed v1.6.0 or newer, just install this over it. Your songs, playlists and API key stay.

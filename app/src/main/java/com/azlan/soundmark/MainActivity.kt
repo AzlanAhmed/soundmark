@@ -193,7 +193,7 @@ fun MainScreen(
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.10",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.11",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -618,7 +618,7 @@ fun SongCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.Top
         ) {
-            SongThumbnail(fileName = song.thumbnailFile, size = 56.dp)
+            SongThumbnail(fileName = song.thumbnailFile, size = 112.dp)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

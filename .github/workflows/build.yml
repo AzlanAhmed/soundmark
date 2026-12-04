@@ -43,19 +43,20 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.12.0
-          name: Soundmark v1.12.0
+          tag_name: v1.13.0
+          name: Soundmark v1.13.0
           body: |
-            Soundmark v1.12.0
+            Soundmark v1.13.0
 
-            - Tap any saved song to play it inside Soundmark
-            - Finds the matching YouTube copy automatically and remembers it
-            - Bottom mini-player plus a full Now Playing screen with seek and pause
-            - If a stream link expires, tap Retry to fetch a fresh one
-            - Playback needs internet; artwork and playlists stay on your device
+            - Download any song for offline playback from the Now Playing screen
+            - Download an entire playlist from its card or from the playlist header
+            - Live download progress, retry after a failure, and remove a download
+            - Downloaded songs play offline and skip expired stream links
+            - Playlist cards show how many songs are downloaded
+            - Downloads run while Soundmark is open and are stored in the app's private storage
 
             Updating:
-            - If you already installed v1.6.0 or newer, just install this over it. Your songs, playlists and API key stay.
+            - If you already installed v1.6.0 or newer, just install this over it. Your songs, playlists, downloads and API key stay.
             - If you are still on v1.5.0 or older, see the v1.6.0 release for the one-time uninstall steps.
 
             Add your IGramAPI key in Settings before the first share.

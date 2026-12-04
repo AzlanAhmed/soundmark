@@ -11,8 +11,8 @@ android {
         applicationId = "com.azlan.soundmark"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.12"
+        versionCode = 14
+        versionName = "1.13"
     }
 
     // Fixed signing key so every cloud build can install over the previous one.

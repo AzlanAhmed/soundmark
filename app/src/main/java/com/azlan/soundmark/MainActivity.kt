@@ -6,7 +6,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -59,6 +63,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -71,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -98,6 +104,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -105,6 +112,13 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** Progress for one song's offline download. */
+private sealed interface SongDownloadState {
+    data object Queued : SongDownloadState
+    data class Downloading(val fraction: Float) : SongDownloadState
+    data class Failed(val message: String) : SongDownloadState
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -175,6 +189,12 @@ fun MainScreen(
     var durationMs by remember { mutableStateOf(0L) }
     var retryKey by remember { mutableStateOf(0) }
 
+    // Offline downloads run one at a time so playlist downloads stay gentle on
+    // the public stream instances.
+    val downloadQueue = remember { mutableStateListOf<String>() }
+    var downloadStates by remember { mutableStateOf<Map<String, SongDownloadState>>(emptyMap()) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
     val player = remember {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(
@@ -231,6 +251,21 @@ fun MainScreen(
         positionMs = 0L
         durationMs = 0L
         player.stop()
+
+        // A downloaded copy always wins, so playback also works offline and is
+        // never affected by an expired stream link.
+        val localFile = DownloadStore.localFile(context, song)
+        if (localFile != null) {
+            playerMatch = if (song.youtubeTitle.isNotBlank()) {
+                YouTubeMatch(song.youtubeId, song.youtubeTitle, song.youtubeAuthor)
+            } else {
+                null
+            }
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(localFile)))
+            player.prepare()
+            player.play()
+            return@LaunchedEffect
+        }
 
         val result = withContext(Dispatchers.IO) {
             runCatching { YouTube.resolveStream(song) }.getOrNull()
@@ -298,19 +333,139 @@ fun MainScreen(
         }
     }
 
-    // Clean up artwork left behind if a share was abandoned or the app was closed.
+    // Adds songs to the single download worker. Already downloaded or active
+    // songs are ignored so a playlist download can be tapped repeatedly.
+    val enqueueDownloads: (List<Song>) -> Unit = { requested ->
+        val toQueue = requested
+            .distinctBy { it.id }
+            .filterNot { DownloadStore.exists(context, it) }
+            .filterNot { song ->
+                downloadQueue.contains(song.id) ||
+                    downloadStates[song.id] is SongDownloadState.Downloading
+            }
+
+        when {
+            requested.isEmpty() -> Unit
+            toQueue.isEmpty() -> {
+                Toast.makeText(
+                    context,
+                    "Those songs are already downloaded or queued",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            else -> {
+                toQueue.forEach { song ->
+                    downloadQueue.add(song.id)
+                    downloadStates = downloadStates + (song.id to SongDownloadState.Queued)
+                }
+                val count = toQueue.size
+                Toast.makeText(
+                    context,
+                    "Downloading $count song${if (count == 1) "" else "s"}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
-        val referenced = store.load()
-            .map { it.thumbnailFile }
-            .filter { it.isNotBlank() }
-            .toSet()
-        ThumbnailStore.prune(context, referenced)
+        while (true) {
+            val songId = downloadQueue.firstOrNull()
+            if (songId == null) {
+                delay(500)
+                continue
+            }
+            downloadQueue.removeAt(0)
+
+            val song = store.load().firstOrNull { it.id == songId }
+            if (song == null) {
+                downloadStates = downloadStates - songId
+                continue
+            }
+            if (DownloadStore.exists(context, song)) {
+                downloadStates = downloadStates - songId
+                continue
+            }
+
+            downloadStates = downloadStates + (songId to SongDownloadState.Downloading(0f))
+
+            try {
+                val downloaded = withContext(Dispatchers.IO) {
+                    val stream = YouTube.resolveStream(song)
+                        ?: throw IllegalStateException("No playable YouTube copy found")
+                    val fileName = DownloadStore.download(
+                        context = context,
+                        songId = songId,
+                        url = stream.url
+                    ) { written, total ->
+                        // -1 means the server did not send a size, so the UI
+                        // shows an indeterminate spinner instead of a percent.
+                        val fraction = if (total > 0) {
+                            (written.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            -1f
+                        }
+                        mainHandler.post {
+                            if (downloadStates[songId] is SongDownloadState.Downloading) {
+                                downloadStates = downloadStates + (
+                                    songId to SongDownloadState.Downloading(fraction)
+                                    )
+                            }
+                        }
+                    }
+                    fileName to stream
+                }
+
+                // The song may have been deleted while it was downloading.
+                if (store.load().none { it.id == songId }) {
+                    DownloadStore.delete(context, downloaded.first)
+                    downloadStates = downloadStates - songId
+                    continue
+                }
+
+                val (fileName, stream) = downloaded
+                store.updateYouTubeMatch(songId, stream.videoId, stream.title, stream.author)
+                store.updateDownloadFile(songId, fileName)
+                songs = store.load()
+                downloadStates = downloadStates - songId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.message?.takeIf { it.isNotBlank() } ?: "Download failed"
+                downloadStates = downloadStates + (songId to SongDownloadState.Failed(message))
+                Toast.makeText(
+                    context,
+                    "Download failed: ${song.title.ifBlank { "song" }}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    // Clean up artwork and abandoned downloads left behind if the app closed.
+    LaunchedEffect(Unit) {
+        val storedSongs = store.load()
+        ThumbnailStore.prune(
+            context,
+            storedSongs.map { it.thumbnailFile }.filter { it.isNotBlank() }.toSet()
+        )
+        DownloadStore.prune(
+            context,
+            storedSongs.map { it.downloadFile }.filter { it.isNotBlank() }.toSet()
+        )
     }
 
     val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
     val visibleSongs = selectedPlaylist?.let { playlist ->
         songs.filter { playlist.id in it.playlistIds }
     } ?: songs
+    val visibleDownloadedCount = visibleSongs.count { it.downloadFile.isNotBlank() }
+    val visibleDownloading = visibleSongs.any { song ->
+        downloadStates[song.id] is SongDownloadState.Downloading ||
+            downloadStates[song.id] is SongDownloadState.Queued
+    }
+    val allVisibleDownloaded = visibleSongs.isNotEmpty() &&
+        visibleDownloadedCount == visibleSongs.size
 
     Scaffold(
         topBar = {
@@ -325,7 +480,8 @@ fun MainScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                "${visibleSongs.size} song${if (visibleSongs.size == 1) "" else "s"}",
+                                "${visibleSongs.size} song${if (visibleSongs.size == 1) "" else "s"}" +
+                                    "  ·  $visibleDownloadedCount downloaded",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -334,6 +490,34 @@ fun MainScreen(
                     navigationIcon = {
                         IconButton(onClick = { selectedPlaylistId = null }) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        if (visibleSongs.isNotEmpty()) {
+                            IconButton(
+                                onClick = { enqueueDownloads(visibleSongs) },
+                                enabled = !allVisibleDownloaded
+                            ) {
+                                if (visibleDownloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        if (allVisibleDownloaded) {
+                                            Icons.Default.Check
+                                        } else {
+                                            Icons.Default.Download
+                                        },
+                                        contentDescription = if (allVisibleDownloaded) {
+                                            "Playlist downloaded"
+                                        } else {
+                                            "Download playlist"
+                                        }
+                                    )
+                                }
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -347,7 +531,7 @@ fun MainScreen(
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.12",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.13",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -396,6 +580,7 @@ fun MainScreen(
                 SongList(
                     songs = visibleSongs,
                     padding = padding,
+                    downloadStates = downloadStates,
                     onPlay = playSong,
                     onCopy = { song ->
                         copyToClipboard(context, song.displayName)
@@ -420,8 +605,10 @@ fun MainScreen(
                 playlists = playlists,
                 songs = songs,
                 padding = padding,
+                downloadStates = downloadStates,
                 onCreate = { showNewPlaylistDialog = true },
                 onOpen = { playlist -> selectedPlaylistId = playlist.id },
+                onDownloadAll = { playlistSongs -> enqueueDownloads(playlistSongs) },
                 onDelete = { playlist -> playlistToDelete = playlist }
             )
         }
@@ -516,7 +703,9 @@ fun MainScreen(
     }
 
     if (showPlayer) {
-        playingSong?.let { song ->
+        playingSong?.let { playing ->
+            // Keep the dialog in sync when a download finishes while it is open.
+            val song = songs.firstOrNull { it.id == playing.id } ?: playing
             PlayerDialog(
                 song = song,
                 match = playerMatch,
@@ -525,6 +714,8 @@ fun MainScreen(
                 error = playerError,
                 positionMs = positionMs,
                 durationMs = durationMs,
+                isDownloaded = DownloadStore.exists(context, song),
+                downloadState = downloadStates[song.id],
                 onToggle = {
                     if (playerError.isNotBlank()) {
                         playerError = ""
@@ -540,6 +731,14 @@ fun MainScreen(
                 onRetry = {
                     playerError = ""
                     retryKey++
+                },
+                onDownload = { enqueueDownloads(listOf(song)) },
+                onDeleteDownload = {
+                    DownloadStore.delete(context, song.downloadFile)
+                    store.updateDownloadFile(song.id, "")
+                    songs = store.load()
+                    downloadStates = downloadStates - song.id
+                    Toast.makeText(context, "Download removed", Toast.LENGTH_SHORT).show()
                 },
                 onSearch = { searchInSimpMusic(context, song) },
                 onClose = { showPlayer = false }
@@ -636,8 +835,10 @@ private fun PlaylistList(
     playlists: List<Playlist>,
     songs: List<Song>,
     padding: PaddingValues,
+    downloadStates: Map<String, SongDownloadState>,
     onCreate: () -> Unit,
     onOpen: (Playlist) -> Unit,
+    onDownloadAll: (List<Song>) -> Unit,
     onDelete: (Playlist) -> Unit
 ) {
     LazyColumn(
@@ -669,6 +870,12 @@ private fun PlaylistList(
         }
 
         items(playlists, key = { it.id }) { playlist ->
+            val playlistSongs = songs.filter { playlist.id in it.playlistIds }
+            val downloadedCount = playlistSongs.count { it.downloadFile.isNotBlank() }
+            val downloading = playlistSongs.any { song ->
+                downloadStates[song.id] is SongDownloadState.Downloading ||
+                    downloadStates[song.id] is SongDownloadState.Queued
+            }
             val deleteAction: (() -> Unit)? = if (playlist.id != DEFAULT_PLAYLIST_ID) {
                 { onDelete(playlist) }
             } else {
@@ -676,7 +883,10 @@ private fun PlaylistList(
             }
             PlaylistCard(
                 playlist = playlist,
-                songCount = songs.count { playlist.id in it.playlistIds },
+                songCount = playlistSongs.size,
+                downloadedCount = downloadedCount,
+                downloading = downloading,
+                onDownload = { onDownloadAll(playlistSongs) },
                 onOpen = { onOpen(playlist) },
                 onDelete = deleteAction
             )
@@ -699,6 +909,9 @@ private fun PlaylistList(
 private fun PlaylistCard(
     playlist: Playlist,
     songCount: Int,
+    downloadedCount: Int,
+    downloading: Boolean,
+    onDownload: () -> Unit,
     onOpen: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
@@ -728,10 +941,37 @@ private fun PlaylistCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "$songCount song${if (songCount == 1) "" else "s"}",
+                    "$songCount song${if (songCount == 1) "" else "s"}" +
+                        "  ·  $downloadedCount downloaded",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (songCount > 0) {
+                IconButton(
+                    onClick = onDownload,
+                    enabled = downloadedCount < songCount
+                ) {
+                    if (downloading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            if (downloadedCount == songCount) {
+                                Icons.Default.Check
+                            } else {
+                                Icons.Default.Download
+                            },
+                            contentDescription = if (downloadedCount == songCount) {
+                                "Playlist downloaded"
+                            } else {
+                                "Download playlist"
+                            }
+                        )
+                    }
+                }
             }
             onDelete?.let { delete ->
                 IconButton(onClick = delete) {
@@ -782,6 +1022,7 @@ private fun EmptyPlaylistState(padding: PaddingValues) {
 private fun SongList(
     songs: List<Song>,
     padding: PaddingValues,
+    downloadStates: Map<String, SongDownloadState>,
     onPlay: (Song) -> Unit,
     onCopy: (Song) -> Unit,
     onSearch: (Song) -> Unit,
@@ -796,6 +1037,7 @@ private fun SongList(
             SongCard(
                 song = song,
                 playlistCount = song.playlistIds.size,
+                downloadState = downloadStates[song.id],
                 onPlay = { onPlay(song) },
                 onCopy = { onCopy(song) },
                 onSearch = { onSearch(song) },
@@ -806,14 +1048,26 @@ private fun SongList(
 }
 
 @Composable
-fun SongCard(
+private fun SongCard(
     song: Song,
     playlistCount: Int = 1,
+    downloadState: SongDownloadState? = null,
     onPlay: () -> Unit,
     onCopy: () -> Unit,
     onSearch: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val downloadNote = when (val state = downloadState) {
+        SongDownloadState.Queued -> "Queued"
+        is SongDownloadState.Downloading ->
+            if (state.fraction >= 0f) {
+                "Downloading ${(state.fraction * 100).toInt()}%"
+            } else {
+                "Downloading…"
+            }
+        is SongDownloadState.Failed -> "Download failed"
+        null -> if (song.downloadFile.isNotBlank()) "Downloaded" else ""
+    }
     Card(
         modifier = Modifier.fillMaxWidth().clickable { onPlay() },
         shape = RoundedCornerShape(14.dp),
@@ -842,8 +1096,11 @@ fun SongCard(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    song.date +
-                        if (playlistCount > 1) "  ·  in $playlistCount playlists" else "",
+                    buildString {
+                        append(song.date)
+                        if (playlistCount > 1) append("  ·  in $playlistCount playlists")
+                        if (downloadNote.isNotBlank()) append("  ·  $downloadNote")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -987,9 +1244,13 @@ private fun PlayerDialog(
     error: String,
     positionMs: Long,
     durationMs: Long,
+    isDownloaded: Boolean,
+    downloadState: SongDownloadState?,
     onToggle: () -> Unit,
     onSeek: (Long) -> Unit,
     onRetry: () -> Unit,
+    onDownload: () -> Unit,
+    onDeleteDownload: () -> Unit,
     onSearch: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -1133,6 +1394,78 @@ private fun PlayerDialog(
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 modifier = Modifier.size(44.dp)
                             )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                when {
+                    downloadState is SongDownloadState.Downloading -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (downloadState.fraction >= 0f) {
+                                    "Downloading ${(downloadState.fraction * 100).toInt()}%"
+                                } else {
+                                    "Downloading…"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    downloadState is SongDownloadState.Queued -> {
+                        Text(
+                            "Queued for download",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    downloadState is SongDownloadState.Failed -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "Download failed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            TextButton(onClick = onDownload) { Text("Retry download") }
+                        }
+                    }
+
+                    isDownloaded -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Downloaded",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            TextButton(onClick = onDeleteDownload) { Text("Remove") }
+                        }
+                    }
+
+                    else -> {
+                        OutlinedButton(onClick = onDownload) {
+                            Icon(
+                                Icons.Default.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download for offline")
                         }
                     }
                 }

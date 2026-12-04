@@ -22,6 +22,8 @@ data class Song(
     val playlistIds: List<String> = listOf(DEFAULT_PLAYLIST_ID),
     /** File name inside the app's thumbnails folder, or blank when there is no artwork. */
     val thumbnailFile: String = "",
+    /** File name inside the app's downloads folder, or blank when not downloaded. */
+    val downloadFile: String = "",
     /** Resolved YouTube video id used for in-app playback, or blank when unknown. */
     val youtubeId: String = "",
     /** Title/channel of the matched YouTube video, shown while playing. */
@@ -143,6 +145,7 @@ class SongStore(context: Context) {
                     date = o.optString("date", ""),
                     playlistIds = readPlaylistIds(o),
                     thumbnailFile = o.optString("thumbnailFile", ""),
+                    downloadFile = o.optString("downloadFile", ""),
                     youtubeId = o.optString("youtubeId", ""),
                     youtubeTitle = o.optString("youtubeTitle", ""),
                     youtubeAuthor = o.optString("youtubeAuthor", "")
@@ -182,6 +185,7 @@ class SongStore(context: Context) {
             o.put("date", s.date)
             o.put("playlistIds", JSONArray(s.playlistIds))
             o.put("thumbnailFile", s.thumbnailFile)
+            o.put("downloadFile", s.downloadFile)
             o.put("youtubeId", s.youtubeId)
             o.put("youtubeTitle", s.youtubeTitle)
             o.put("youtubeAuthor", s.youtubeAuthor)
@@ -211,9 +215,19 @@ class SongStore(context: Context) {
         })
     }
 
+    /** Marks a song as downloaded, or clears it when the offline file is removed. */
+    fun updateDownloadFile(songId: String, fileName: String) {
+        save(load().map { song ->
+            if (song.id == songId) song.copy(downloadFile = fileName) else song
+        })
+    }
+
     fun delete(id: String) {
         val songs = load()
-        songs.firstOrNull { it.id == id }?.let { ThumbnailStore.delete(appContext, it.thumbnailFile) }
+        songs.firstOrNull { it.id == id }?.let { song ->
+            ThumbnailStore.delete(appContext, song.thumbnailFile)
+            DownloadStore.delete(appContext, song.downloadFile)
+        }
         save(songs.filterNot { it.id == id })
     }
 
@@ -226,6 +240,7 @@ class SongStore(context: Context) {
                 val ids = song.playlistIds - playlistId
                 if (ids.isEmpty()) {
                     ThumbnailStore.delete(appContext, song.thumbnailFile)
+                    DownloadStore.delete(appContext, song.downloadFile)
                     null
                 } else {
                     song.copy(playlistIds = ids)
@@ -238,6 +253,7 @@ class SongStore(context: Context) {
     fun clear() {
         prefs.edit().remove(KEY_SONGS).apply()
         ThumbnailStore.deleteAll(appContext)
+        DownloadStore.deleteAll(appContext)
     }
 
     private companion object {

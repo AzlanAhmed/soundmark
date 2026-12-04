@@ -106,6 +106,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -196,6 +197,9 @@ fun MainScreen(
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
     var retryKey by remember { mutableStateOf(0) }
+    // True while the current audio comes from a downloaded file, so playback
+    // errors can say "download is broken" instead of "link expired".
+    var playingLocal by remember { mutableStateOf(false) }
 
     // Offline downloads run one at a time so playlist downloads stay gentle on
     // the public stream instances.
@@ -204,7 +208,7 @@ fun MainScreen(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     val player = remember {
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(
                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
@@ -213,8 +217,14 @@ fun MainScreen(
             .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
 
+        // DefaultDataSource sends file:// URIs (downloaded songs) to a local
+        // file reader and only uses the HTTP factory for streaming. Passing the
+        // HTTP factory directly made downloaded songs fail to play.
+        val mediaDataSourceFactory =
+            DefaultDataSource.Factory(context, httpDataSourceFactory)
+
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory))
             .build()
             .apply {
                 setAudioAttributes(
@@ -240,7 +250,11 @@ fun MainScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 playerLoading = false
-                playerError = "Playback failed. The link may have expired — tap Retry."
+                playerError = if (playingLocal) {
+                    "Couldn't play the downloaded file. Remove it and download again."
+                } else {
+                    "Playback failed. The link may have expired — tap Retry."
+                }
             }
         }
         player.addListener(listener)
@@ -264,6 +278,7 @@ fun MainScreen(
         // never affected by an expired stream link.
         val localFile = DownloadStore.localFile(context, song)
         if (localFile != null) {
+            playingLocal = true
             playerMatch = if (song.youtubeTitle.isNotBlank()) {
                 YouTubeMatch(song.youtubeId, song.youtubeTitle, song.youtubeAuthor)
             } else {
@@ -274,6 +289,14 @@ fun MainScreen(
             player.play()
             return@LaunchedEffect
         }
+
+        // The song thinks it is downloaded but the file is gone (cleared
+        // storage or a cancelled download). Clear the stale badge.
+        if (song.downloadFile.isNotBlank()) {
+            store.updateDownloadFile(song.id, "")
+            songs = store.load()
+        }
+        playingLocal = false
 
         val result = withContext(Dispatchers.IO) {
             runCatching { YouTube.resolveStream(song) }.getOrNull()
@@ -315,6 +338,7 @@ fun MainScreen(
         playerError = ""
         playerMatch = null
         isPlaying = false
+        playingLocal = false
         positionMs = 0L
         durationMs = 0L
     }
@@ -539,7 +563,7 @@ fun MainScreen(
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.14",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.15",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

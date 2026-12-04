@@ -43,17 +43,17 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.13.0
-          name: Soundmark v1.13.0
+          tag_name: v1.14.0
+          name: Soundmark v1.14.0
           body: |
-            Soundmark v1.13.0
+            Soundmark v1.14.0
 
-            - Download any song for offline playback from the Now Playing screen
-            - Download an entire playlist from its card or from the playlist header
-            - Live download progress, retry after a failure, and remove a download
-            - Downloaded songs play offline and skip expired stream links
-            - Playlist cards show how many songs are downloaded
-            - Downloads run while Soundmark is open and are stored in the app's private storage
+            - Search YouTube from inside Soundmark and play any song instantly
+            - Search results show artwork, channel, and duration
+            - Save a search result to one or more playlists in a single step
+            - Unsaved songs can be saved from the Now Playing screen
+            - Songs saved from search remember their YouTube match and start instantly next time
+            - Playback and search use the same public Invidious/Piped instances
 
             Updating:
             - If you already installed v1.6.0 or newer, just install this over it. Your songs, playlists, downloads and API key stay.

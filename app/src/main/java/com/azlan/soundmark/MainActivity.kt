@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +38,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -88,6 +92,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +109,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -175,6 +181,8 @@ fun MainScreen(
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var playerSaveMatch by remember { mutableStateOf<YouTubeMatch?>(null) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
 
@@ -531,13 +539,16 @@ fun MainScreen(
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.13",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.14",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showSearch = true }) {
+                            Icon(Icons.Default.Search, contentDescription = "Search music")
+                        }
                         IconButton(onClick = { showSettings = true }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings")
                         }
@@ -716,6 +727,7 @@ fun MainScreen(
                 durationMs = durationMs,
                 isDownloaded = DownloadStore.exists(context, song),
                 downloadState = downloadStates[song.id],
+                canDownload = songs.any { it.id == song.id },
                 onToggle = {
                     if (playerError.isNotBlank()) {
                         playerError = ""
@@ -740,10 +752,58 @@ fun MainScreen(
                     downloadStates = downloadStates - song.id
                     Toast.makeText(context, "Download removed", Toast.LENGTH_SHORT).show()
                 },
+                onSaveToPlaylist = {
+                    playerSaveMatch = YouTubeMatch(
+                        videoId = song.youtubeId,
+                        title = song.title,
+                        author = song.artist
+                    )
+                },
                 onSearch = { searchInSimpMusic(context, song) },
                 onClose = { showPlayer = false }
             )
         }
+    }
+
+    if (showSearch) {
+        SearchDialog(
+            playlists = playlists,
+            songs = songs,
+            playingVideoId = playingSong?.youtubeId.orEmpty(),
+            onPlay = { match ->
+                val current = playingSong
+                if (current?.youtubeId == match.videoId) {
+                    // Same song again: resume rather than restart.
+                    if (playerError.isNotBlank()) {
+                        retryKey++
+                    } else if (!isPlaying) {
+                        player.play()
+                    }
+                } else {
+                    playingSong = songFromMatch(match)
+                }
+                showSearch = false
+            },
+            onSaved = {
+                songs = store.load()
+                playlists = store.loadPlaylists()
+            },
+            onClose = { showSearch = false }
+        )
+    }
+
+    playerSaveMatch?.let { match ->
+        SaveMatchDialog(
+            match = match,
+            playlists = playlists,
+            songs = songs,
+            onDismiss = { playerSaveMatch = null },
+            onSaved = {
+                playerSaveMatch = null
+                songs = store.load()
+                playlists = store.loadPlaylists()
+            }
+        )
     }
 
     updateInfo?.let { info ->
@@ -1078,7 +1138,7 @@ private fun SongCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.Top
         ) {
-            SongThumbnail(fileName = song.thumbnailFile, size = 112.dp)
+            SongThumbnail(fileName = song.thumbnailFile, size = 112.dp, remoteUrl = song.thumbnailUrl)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1138,6 +1198,7 @@ private fun SongCard(
 private fun SongThumbnail(
     fileName: String,
     size: Dp,
+    remoteUrl: String = "",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1160,6 +1221,13 @@ private fun SongThumbnail(
         if (artwork != null) {
             Image(
                 bitmap = artwork.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (remoteUrl.isNotBlank()) {
+            AsyncImage(
+                model = remoteUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -1246,11 +1314,13 @@ private fun PlayerDialog(
     durationMs: Long,
     isDownloaded: Boolean,
     downloadState: SongDownloadState?,
+    canDownload: Boolean,
     onToggle: () -> Unit,
     onSeek: (Long) -> Unit,
     onRetry: () -> Unit,
     onDownload: () -> Unit,
     onDeleteDownload: () -> Unit,
+    onSaveToPlaylist: () -> Unit,
     onSearch: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -1287,7 +1357,11 @@ private fun PlayerDialog(
 
                 Spacer(Modifier.weight(1f))
 
-                SongThumbnail(fileName = song.thumbnailFile, size = 260.dp)
+                SongThumbnail(
+                    fileName = song.thumbnailFile,
+                    size = 260.dp,
+                    remoteUrl = song.thumbnailUrl
+                )
                 Spacer(Modifier.height(24.dp))
                 Text(
                     song.title.ifBlank { "Untitled" },
@@ -1401,6 +1475,18 @@ private fun PlayerDialog(
                 Spacer(Modifier.height(12.dp))
 
                 when {
+                    !canDownload -> {
+                        OutlinedButton(onClick = onSaveToPlaylist) {
+                            Icon(
+                                Icons.Default.PlaylistAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Save to playlist")
+                        }
+                    }
+
                     downloadState is SongDownloadState.Downloading -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(
@@ -1471,6 +1557,387 @@ private fun PlayerDialog(
                 }
 
                 Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** Turns a search result into a playable, not-yet-saved song. */
+private fun songFromMatch(match: YouTubeMatch): Song = Song(
+    id = "yt-${match.videoId}",
+    title = match.title,
+    artist = match.author,
+    link = YouTube.watchUrl(match.videoId),
+    date = "",
+    playlistIds = emptyList(),
+    youtubeId = match.videoId,
+    youtubeTitle = match.title,
+    youtubeAuthor = match.author,
+    thumbnailUrl = YouTube.thumbnailUrl(match.videoId)
+)
+
+private fun formatDuration(seconds: Int): String {
+    if (seconds <= 0) return ""
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    val secs = seconds % 60
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, secs)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, secs)
+    }
+}
+
+@Composable
+private fun SearchDialog(
+    playlists: List<Playlist>,
+    songs: List<Song>,
+    playingVideoId: String,
+    onPlay: (YouTubeMatch) -> Unit,
+    onSaved: () -> Unit,
+    onClose: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<YouTubeMatch>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var hasSearched by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var searchRequest by remember { mutableStateOf(0) }
+    var savingMatch by remember { mutableStateOf<YouTubeMatch?>(null) }
+
+    LaunchedEffect(searchRequest) {
+        if (searchRequest == 0) return@LaunchedEffect
+        val term = query.trim()
+        if (term.isBlank()) return@LaunchedEffect
+
+        searching = true
+        error = ""
+        hasSearched = true
+        val found = withContext(Dispatchers.IO) {
+            runCatching { YouTube.search(term) }.getOrNull()
+        }
+        searching = false
+
+        if (found == null) {
+            results = emptyList()
+            error = "Couldn't reach the music search. Check your internet and try again."
+        } else {
+            results = found
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Search",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Default.Close, contentDescription = "Close search")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Songs, artists, albums…") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null)
+                    },
+                    trailingIcon = if (query.isNotBlank()) {
+                        {
+                            IconButton(onClick = {
+                                query = ""
+                                results = emptyList()
+                                hasSearched = false
+                                error = ""
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear")
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { if (query.isNotBlank() && !searching) searchRequest++ }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                Button(
+                    onClick = { if (query.isNotBlank() && !searching) searchRequest++ },
+                    enabled = query.isNotBlank() && !searching,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Search YouTube")
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                when {
+                    searching -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    error.isNotBlank() -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(24.dp)
+                            )
+                        }
+                    }
+
+                    results.isEmpty() -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (hasSearched) {
+                                    "No songs found. Try a different name."
+                                } else {
+                                    "Search for any song and play it right away. " +
+                                        "Save it to a playlist if you like it."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(24.dp)
+                            )
+                        }
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentPadding = PaddingValues(bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(results, key = { it.videoId }) { match ->
+                                SearchResultRow(
+                                    match = match,
+                                    isPlaying = match.videoId == playingVideoId,
+                                    onPlay = { onPlay(match) },
+                                    onSave = { savingMatch = match }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    savingMatch?.let { match ->
+        SaveMatchDialog(
+            match = match,
+            playlists = playlists,
+            songs = songs,
+            onDismiss = { savingMatch = null },
+            onSaved = {
+                savingMatch = null
+                onSaved()
+            }
+        )
+    }
+}
+
+@Composable
+private fun SaveMatchDialog(
+    match: YouTubeMatch,
+    playlists: List<Playlist>,
+    songs: List<Song>,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit
+) {
+    val context = LocalContext.current
+    val store = remember { SongStore(context) }
+    val alreadyIn = songs
+        .filter {
+            it.youtubeId == match.videoId || it.matchesEntry(match.title, match.author)
+        }
+        .flatMap { it.playlistIds }
+        .toSet()
+    val selectableIds = playlists.map { it.id }.filterNot { it in alreadyIn }
+    var selectedIds by remember(match.videoId) {
+        mutableStateOf(selectableIds.take(1).toSet())
+    }
+    val targetIds = selectedIds.filterNot { it in alreadyIn }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save to playlist") },
+        text = {
+            Column {
+                Text(
+                    match.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (match.author.isNotBlank()) {
+                    Text(
+                        match.author,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                PlaylistMultiSelect(
+                    playlists = playlists,
+                    selectedIds = selectedIds,
+                    alreadyIn = alreadyIn,
+                    onToggle = { id ->
+                        selectedIds = if (id in selectedIds) {
+                            selectedIds - id
+                        } else {
+                            selectedIds + id
+                        }
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = targetIds.isNotEmpty(),
+                onClick = {
+                    val names = playlists
+                        .filter { it.id in targetIds }
+                        .joinToString(", ") { it.name }
+                    store.add(
+                        Song(
+                            title = match.title,
+                            artist = match.author,
+                            link = YouTube.watchUrl(match.videoId),
+                            date = nowString(),
+                            playlistIds = targetIds,
+                            youtubeId = match.videoId,
+                            youtubeTitle = match.title,
+                            youtubeAuthor = match.author,
+                            thumbnailUrl = YouTube.thumbnailUrl(match.videoId)
+                        )
+                    )
+                    onSaved()
+                    Toast.makeText(context, "Saved to $names", Toast.LENGTH_SHORT).show()
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun SearchResultRow(
+    match: YouTubeMatch,
+    isPlaying: Boolean,
+    onPlay: () -> Unit,
+    onSave: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable { onPlay() },
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = YouTube.thumbnailUrl(match.videoId),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    match.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (isPlaying) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    buildString {
+                        append(match.author.ifBlank { "YouTube" })
+                        val duration = formatDuration(match.durationSeconds)
+                        if (duration.isNotBlank()) {
+                            append("  ·  ")
+                            append(duration)
+                        }
+                        if (isPlaying) append("  ·  Playing")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onPlay) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = "Play",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            IconButton(onClick = onSave) {
+                Icon(
+                    Icons.Default.PlaylistAdd,
+                    contentDescription = "Save to playlist"
+                )
             }
         }
     }

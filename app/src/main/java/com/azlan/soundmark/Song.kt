@@ -22,6 +22,8 @@ data class Song(
     val playlistIds: List<String> = listOf(DEFAULT_PLAYLIST_ID),
     /** File name inside the app's thumbnails folder, or blank when there is no artwork. */
     val thumbnailFile: String = "",
+    /** Remote artwork URL (YouTube thumbnails), used when there is no local file. */
+    val thumbnailUrl: String = "",
     /** File name inside the app's downloads folder, or blank when not downloaded. */
     val downloadFile: String = "",
     /** Resolved YouTube video id used for in-app playback, or blank when unknown. */
@@ -145,6 +147,7 @@ class SongStore(context: Context) {
                     date = o.optString("date", ""),
                     playlistIds = readPlaylistIds(o),
                     thumbnailFile = o.optString("thumbnailFile", ""),
+                    thumbnailUrl = o.optString("thumbnailUrl", ""),
                     downloadFile = o.optString("downloadFile", ""),
                     youtubeId = o.optString("youtubeId", ""),
                     youtubeTitle = o.optString("youtubeTitle", ""),
@@ -185,6 +188,7 @@ class SongStore(context: Context) {
             o.put("date", s.date)
             o.put("playlistIds", JSONArray(s.playlistIds))
             o.put("thumbnailFile", s.thumbnailFile)
+            o.put("thumbnailUrl", s.thumbnailUrl)
             o.put("downloadFile", s.downloadFile)
             o.put("youtubeId", s.youtubeId)
             o.put("youtubeTitle", s.youtubeTitle)

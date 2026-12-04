@@ -74,6 +74,36 @@ object YouTube {
         return streamForVideo(match.videoId)
     }
 
+    /**
+     * Searches YouTube for [query] and returns up to [limit] playable videos.
+     * Used by the in-app search screen; results are not saved on their own.
+     */
+    fun search(query: String, limit: Int = 20): List<YouTubeMatch> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+
+        val results = mutableListOf<YouTubeMatch>()
+        for (base in INVIDIOUS_INSTANCES) {
+            results += searchInvidious(base, trimmed, limit)
+            if (results.isNotEmpty()) break
+        }
+        if (results.isEmpty()) {
+            for (base in PIPED_INSTANCES) {
+                results += searchPiped(base, trimmed, limit)
+                if (results.isNotEmpty()) break
+            }
+        }
+
+        return results.distinctBy { it.videoId }.take(limit)
+    }
+
+    /** Public playable link for a video, used when saving a search result. */
+    fun watchUrl(videoId: String): String = "https://www.youtube.com/watch?v=$videoId"
+
+    /** Small artwork URL that YouTube serves for every video. */
+    fun thumbnailUrl(videoId: String): String =
+        "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
+
     private fun findBestMatch(title: String, artist: String): YouTubeMatch? {
         val query = buildString {
             append(title.trim())
@@ -101,7 +131,7 @@ object YouTube {
         return pickBest(candidates, title, artist)
     }
 
-    private fun streamForVideo(videoId: String): StreamResult? {
+    fun streamForVideo(videoId: String): StreamResult? {
         for (base in INVIDIOUS_INSTANCES) {
             streamFromInvidious(base, videoId)?.let { return it }
         }
@@ -113,7 +143,11 @@ object YouTube {
 
     // ---------------------------------------------------------------- search
 
-    private fun searchInvidious(base: String, query: String): List<YouTubeMatch> {
+    private fun searchInvidious(
+        base: String,
+        query: String,
+        limit: Int = 8
+    ): List<YouTubeMatch> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val body = httpGet("$base/api/v1/search?q=$encoded&type=video") ?: return emptyList()
         val array = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
@@ -132,12 +166,16 @@ object YouTube {
                 author = o.text("author"),
                 durationSeconds = o.optInt("lengthSeconds", 0)
             )
-            if (results.size >= 8) break
+            if (results.size >= limit) break
         }
         return results
     }
 
-    private fun searchPiped(base: String, query: String): List<YouTubeMatch> {
+    private fun searchPiped(
+        base: String,
+        query: String,
+        limit: Int = 8
+    ): List<YouTubeMatch> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val body = httpGet("$base/search?q=$encoded&filter=music_songs") ?: return emptyList()
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
@@ -158,7 +196,7 @@ object YouTube {
                 author = o.text("uploaderName"),
                 durationSeconds = o.optInt("duration", 0)
             )
-            if (results.size >= 8) break
+            if (results.size >= limit) break
         }
         return results
     }

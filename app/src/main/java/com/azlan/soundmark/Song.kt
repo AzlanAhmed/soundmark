@@ -21,7 +21,12 @@ data class Song(
     val date: String,
     val playlistIds: List<String> = listOf(DEFAULT_PLAYLIST_ID),
     /** File name inside the app's thumbnails folder, or blank when there is no artwork. */
-    val thumbnailFile: String = ""
+    val thumbnailFile: String = "",
+    /** Resolved YouTube video id used for in-app playback, or blank when unknown. */
+    val youtubeId: String = "",
+    /** Title/channel of the matched YouTube video, shown while playing. */
+    val youtubeTitle: String = "",
+    val youtubeAuthor: String = ""
 ) {
     val displayName: String
         get() = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" – ")
@@ -137,7 +142,10 @@ class SongStore(context: Context) {
                     link = o.optString("link", ""),
                     date = o.optString("date", ""),
                     playlistIds = readPlaylistIds(o),
-                    thumbnailFile = o.optString("thumbnailFile", "")
+                    thumbnailFile = o.optString("thumbnailFile", ""),
+                    youtubeId = o.optString("youtubeId", ""),
+                    youtubeTitle = o.optString("youtubeTitle", ""),
+                    youtubeAuthor = o.optString("youtubeAuthor", "")
                 )
             }
         } catch (e: Exception) {
@@ -174,6 +182,9 @@ class SongStore(context: Context) {
             o.put("date", s.date)
             o.put("playlistIds", JSONArray(s.playlistIds))
             o.put("thumbnailFile", s.thumbnailFile)
+            o.put("youtubeId", s.youtubeId)
+            o.put("youtubeTitle", s.youtubeTitle)
+            o.put("youtubeAuthor", s.youtubeAuthor)
             arr.put(o)
         }
         prefs.edit().putString(KEY_SONGS, arr.toString()).apply()
@@ -183,6 +194,21 @@ class SongStore(context: Context) {
         val current = load().toMutableList()
         current.add(0, song)
         save(current)
+    }
+
+    /** Remembers which YouTube video a song plays, so later plays skip the search. */
+    fun updateYouTubeMatch(songId: String, videoId: String, title: String, author: String) {
+        save(load().map { song ->
+            if (song.id == songId) {
+                song.copy(
+                    youtubeId = videoId,
+                    youtubeTitle = title,
+                    youtubeAuthor = author
+                )
+            } else {
+                song
+            }
+        })
     }
 
     fun delete(id: String) {

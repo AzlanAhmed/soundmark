@@ -7,10 +7,12 @@ A minimal Android app that catches Instagram links via the share sheet and files
 1. **Share a reel or audio page:** Instagram → Share → **Soundmark**. Soundmark tries to fill in the title/artist and downloads the song artwork.
 2. Confirm the details, tap one or more playlist chips, and tap **Save song**. A song can live in several playlists at once. Playlists that already contain the same song (matched by name + artist) are greyed out so it can't be added twice.
 3. On the homepage, create new playlists with **New playlist** and tap a playlist to see its songs.
-4. Copy a song name, search for it in SimpMusic, or simply look at its artwork on the song card.
+4. Tap a song to play it inside Soundmark. It searches YouTube for the title + artist, resolves a temporary audio stream, and remembers the matched video. Copy the name or open SimpMusic from the player if playback fails.
 5. Deleting a song inside a playlist removes it from that playlist only; it is deleted completely when it has no playlists left.
 
 Artwork comes from the Instagram link and is saved on your device, because Instagram's image links expire. Songs added manually without a link show a music-note placeholder.
+
+Playback is powered by public **Invidious/Piped** instances (open YouTube front-ends). Stream links expire after a few hours, so Soundmark resolves a fresh one each time playback starts; tap **Retry** if a link has gone stale. This is an unofficial YouTube lookup, not an official API, so it can occasionally break when YouTube changes something. An internet connection is required to play.
 
 Before the first share, open **Settings** (gear icon) and paste your IGramAPI key. It is stored only on your device, never in the app source or on GitHub. If you don't enter a key, the form still opens — just type the song name yourself.
 

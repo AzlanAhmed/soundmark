@@ -11,8 +11,8 @@ android {
         applicationId = "com.azlan.soundmark"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.11"
+        versionCode = 13
+        versionName = "1.12"
     }
 
     // Fixed signing key so every cloud build can install over the previous one.
@@ -66,4 +66,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // In-app audio playback.
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
 }

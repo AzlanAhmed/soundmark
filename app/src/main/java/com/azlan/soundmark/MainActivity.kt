@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,10 +39,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -56,11 +61,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,11 +83,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -144,6 +164,140 @@ fun MainScreen(
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
 
+    // In-app playback state. One ExoPlayer instance is reused for every song.
+    var playingSong by remember { mutableStateOf<Song?>(null) }
+    var showPlayer by remember { mutableStateOf(false) }
+    var playerLoading by remember { mutableStateOf(false) }
+    var playerError by remember { mutableStateOf("") }
+    var playerMatch by remember { mutableStateOf<YouTubeMatch?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { mutableStateOf(0L) }
+    var retryKey by remember { mutableStateOf(0) }
+
+    val player = remember {
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+            )
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .setAllowCrossProtocolRedirects(true)
+
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .setUsage(C.USAGE_MEDIA)
+                        .build(),
+                    true
+                )
+            }
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(value: Boolean) {
+                isPlaying = value
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                durationMs = player.duration.takeIf { it > 0 } ?: durationMs
+                if (playbackState == Player.STATE_READY) playerLoading = false
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                playerLoading = false
+                playerError = "Playback failed. The link may have expired — tap Retry."
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    // Resolve a fresh YouTube stream whenever a different song is chosen.
+    LaunchedEffect(playingSong, retryKey) {
+        val song = playingSong ?: return@LaunchedEffect
+        playerLoading = true
+        playerError = ""
+        playerMatch = null
+        positionMs = 0L
+        durationMs = 0L
+        player.stop()
+
+        val result = withContext(Dispatchers.IO) {
+            runCatching { YouTube.resolveStream(song) }.getOrNull()
+        }
+
+        if (playingSong?.id != song.id) return@LaunchedEffect
+
+        if (result == null) {
+            playerLoading = false
+            playerError = "Couldn't find a playable YouTube copy. Check your internet and try again."
+            return@LaunchedEffect
+        }
+
+        playerMatch = YouTubeMatch(result.videoId, result.title, result.author)
+        if (song.youtubeId != result.videoId || song.youtubeTitle != result.title) {
+            store.updateYouTubeMatch(song.id, result.videoId, result.title, result.author)
+            songs = store.load()
+        }
+
+        player.setMediaItem(MediaItem.fromUri(result.url))
+        player.prepare()
+        player.play()
+    }
+
+    LaunchedEffect(playingSong, isPlaying) {
+        while (playingSong != null) {
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            durationMs = player.duration.takeIf { it > 0 } ?: durationMs
+            delay(500)
+        }
+    }
+
+    val closePlayer = {
+        player.stop()
+        player.clearMediaItems()
+        playingSong = null
+        showPlayer = false
+        playerLoading = false
+        playerError = ""
+        playerMatch = null
+        isPlaying = false
+        positionMs = 0L
+        durationMs = 0L
+    }
+
+    val togglePlayback = {
+        when {
+            player.playbackState == Player.STATE_ENDED -> {
+                player.seekTo(0)
+                player.play()
+            }
+            isPlaying -> player.pause()
+            else -> player.play()
+        }
+    }
+
+    val playSong: (Song) -> Unit = { song ->
+        when {
+            playingSong?.id != song.id -> {
+                playingSong = song
+                showPlayer = true
+            }
+            playerError.isNotBlank() -> retryKey++
+            else -> togglePlayback()
+        }
+    }
+
     // Clean up artwork left behind if a share was abandoned or the app was closed.
     LaunchedEffect(Unit) {
         val referenced = store.load()
@@ -193,7 +347,7 @@ fun MainScreen(
                             Text("Soundmark", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "${songs.size} song${if (songs.size == 1) "" else "s"}  ·  " +
-                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.11",
+                                    "${playlists.size} playlist${if (playlists.size == 1) "" else "s"}  ·  v1.12",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -218,6 +372,21 @@ fun MainScreen(
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Add song manually")
             }
+        },
+        bottomBar = {
+            playingSong?.let { song ->
+                MiniPlayerBar(
+                    song = song,
+                    isPlaying = isPlaying,
+                    loading = playerLoading,
+                    onToggle = {
+                        if (playerError.isNotBlank()) retryKey++
+                        else togglePlayback()
+                    },
+                    onOpen = { showPlayer = true },
+                    onClose = closePlayer
+                )
+            }
         }
     ) { padding ->
         if (selectedPlaylist != null) {
@@ -227,6 +396,7 @@ fun MainScreen(
                 SongList(
                     songs = visibleSongs,
                     padding = padding,
+                    onPlay = playSong,
                     onCopy = { song ->
                         copyToClipboard(context, song.displayName)
                         Toast.makeText(context, "Copied: ${song.displayName}", Toast.LENGTH_SHORT).show()
@@ -236,6 +406,7 @@ fun MainScreen(
                         val wasOnlyHere = song.playlistIds.size <= 1
                         store.removeFromPlaylist(song.id, selectedPlaylist.id)
                         songs = store.load()
+                        if (playingSong?.id == song.id) closePlayer()
                         Toast.makeText(
                             context,
                             if (wasOnlyHere) "Song deleted" else "Removed from ${selectedPlaylist.name}",
@@ -342,6 +513,38 @@ fun MainScreen(
                 }
             }
         )
+    }
+
+    if (showPlayer) {
+        playingSong?.let { song ->
+            PlayerDialog(
+                song = song,
+                match = playerMatch,
+                isPlaying = isPlaying,
+                loading = playerLoading,
+                error = playerError,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                onToggle = {
+                    if (playerError.isNotBlank()) {
+                        playerError = ""
+                        retryKey++
+                    } else {
+                        togglePlayback()
+                    }
+                },
+                onSeek = { ms ->
+                    player.seekTo(ms)
+                    positionMs = ms
+                },
+                onRetry = {
+                    playerError = ""
+                    retryKey++
+                },
+                onSearch = { searchInSimpMusic(context, song) },
+                onClose = { showPlayer = false }
+            )
+        }
     }
 
     updateInfo?.let { info ->
@@ -579,6 +782,7 @@ private fun EmptyPlaylistState(padding: PaddingValues) {
 private fun SongList(
     songs: List<Song>,
     padding: PaddingValues,
+    onPlay: (Song) -> Unit,
     onCopy: (Song) -> Unit,
     onSearch: (Song) -> Unit,
     onDelete: (Song) -> Unit
@@ -592,6 +796,7 @@ private fun SongList(
             SongCard(
                 song = song,
                 playlistCount = song.playlistIds.size,
+                onPlay = { onPlay(song) },
                 onCopy = { onCopy(song) },
                 onSearch = { onSearch(song) },
                 onDelete = { onDelete(song) }
@@ -604,12 +809,13 @@ private fun SongList(
 fun SongCard(
     song: Song,
     playlistCount: Int = 1,
+    onPlay: () -> Unit,
     onCopy: () -> Unit,
     onSearch: () -> Unit,
     onDelete: () -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable { onPlay() },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -643,6 +849,13 @@ fun SongCard(
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = onPlay) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = "Play",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(onClick = onCopy) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy name")
                     }
@@ -703,6 +916,239 @@ private fun SongThumbnail(
             )
         }
     }
+}
+
+@Composable
+private fun MiniPlayerBar(
+    song: Song,
+    isPlaying: Boolean,
+    loading: Boolean,
+    onToggle: () -> Unit,
+    onOpen: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.navigationBarsPadding(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpen() }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SongThumbnail(fileName = song.thumbnailFile, size = 48.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    song.title.ifBlank { "Untitled" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    song.artist.ifBlank { "Tap to open player" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp
+                )
+                Spacer(Modifier.width(8.dp))
+            } else {
+                IconButton(onClick = onToggle) {
+                    Icon(
+                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play"
+                    )
+                }
+            }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Default.Close, contentDescription = "Stop playback")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerDialog(
+    song: Song,
+    match: YouTubeMatch?,
+    isPlaying: Boolean,
+    loading: Boolean,
+    error: String,
+    positionMs: Long,
+    durationMs: Long,
+    onToggle: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onRetry: () -> Unit,
+    onSearch: () -> Unit,
+    onClose: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Now playing",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Default.Close, contentDescription = "Close player")
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                SongThumbnail(fileName = song.thumbnailFile, size = 260.dp)
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    song.title.ifBlank { "Untitled" },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (song.artist.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        song.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                match?.let {
+                    Spacer(Modifier.height(8.dp))
+                    val credit = buildString {
+                        append("YouTube · ")
+                        append(it.title)
+                        if (it.author.isNotBlank()) {
+                            append(" · ")
+                            append(it.author)
+                        }
+                    }
+                    Text(
+                        credit,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                when {
+                    error.isNotBlank() -> {
+                        Text(
+                            error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onRetry) { Text("Retry") }
+                            TextButton(onClick = onSearch) { Text("Search in SimpMusic") }
+                        }
+                    }
+
+                    loading -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(36.dp),
+                            strokeWidth = 3.dp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Finding this song on YouTube…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    else -> {
+                        var seeking by remember { mutableStateOf<Float?>(null) }
+                        val duration = durationMs.coerceAtLeast(1L)
+                        val sliderValue = (seeking ?: positionMs.toFloat())
+                            .coerceIn(0f, duration.toFloat())
+
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = { seeking = it },
+                            onValueChangeFinished = {
+                                seeking?.let { onSeek(it.toLong()) }
+                                seeking = null
+                            },
+                            valueRange = 0f..duration.toFloat(),
+                            enabled = durationMs > 0
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                formatTime(seeking?.toLong() ?: positionMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                formatTime(durationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        IconButton(onClick = onToggle, modifier = Modifier.size(72.dp)) {
+                            Icon(
+                                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    if (ms <= 0) return "0:00"
+    val totalSeconds = ms / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

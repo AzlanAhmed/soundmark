@@ -43,12 +43,16 @@ jobs:
       - name: Publish APK as a Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.11.0
-          name: Soundmark v1.11.0
+          tag_name: v1.12.0
+          name: Soundmark v1.12.0
           body: |
-            Soundmark v1.11.0
+            Soundmark v1.12.0
 
-            - Song artwork thumbnails on cards are 2x larger for easier browsing
+            - Tap any saved song to play it inside Soundmark
+            - Finds the matching YouTube copy automatically and remembers it
+            - Bottom mini-player plus a full Now Playing screen with seek and pause
+            - If a stream link expires, tap Retry to fetch a fresh one
+            - Playback needs internet; artwork and playlists stay on your device
 
             Updating:
             - If you already installed v1.6.0 or newer, just install this over it. Your songs, playlists and API key stay.
